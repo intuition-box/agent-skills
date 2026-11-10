@@ -1,21 +1,34 @@
 ---
 name: intuition
-description: Use this skill when interacting with the Intuition Protocol on-chain. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, and reading protocol state. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, or the $TRUST token.
+description: Use this skill when interacting with the Intuition Protocol on-chain, and whenever a wallet REJECTS an Intuition delegation signature. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, withdrawing shares, reading protocol state, and managing delegated authority. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, delegation, the Delegation Framework, the $TRUST token — AND on wallet errors such as 'External signature requests cannot sign delegations for internal accounts', 'eth_signTypedData_v4 failed', or any isValidSignature 0xffffffff / ERC-1271 rejection.
 license: MIT
+argument-hint: "[--read|--write] [--chain mainnet|testnet] [operation] [args...]"
+allowed-tools: "Bash, Read"
 metadata:
   author: jonathanprozzi
   version: "0.5.0"
-argument-hint: "[--read|--write] [--chain mainnet|testnet] [operation] [args...]"
-allowed-tools: "Bash, Read"
 ---
 
 # Intuition Protocol Skill
 
-This skill teaches you to produce correct Intuition Protocol transactions. Follow these instructions exactly — the ABIs, encoding patterns, addresses, and value calculations below are verified against the V2 contracts.
+This skill teaches you to produce correct Intuition Protocol transactions. Follow these instructions exactly — the ABIs, encoding patterns, addresses, and value calculations below are verified against the deployed **delegation-core 3.0.0 / V3** contracts on Intuition (DelegationManager `0xdb9B1e94…`, live on 13579 and 1155). **Never transcribe a selector from memory, from a spec, or from a sibling doc** — three fabricated selectors have been caught in this skill so far, one of them in a mission brief. Recompute with `cast sig`; `scripts/delegation-doc-verification.sh` does this for every documented value.
+
 
 ## How to Use This Skill
 
 When asked to interact with Intuition, first select the network (see Network Selection below), then follow the path that matches your task:
+
+> **Default: delegated — and direct writes are opt-in.** When policy sets
+> `delegation.mode: delegated` (the shipped default), the agent MUST hold a valid delegation
+> before any write. **Do not fall back to a direct write.** If no delegation is held, STOP
+> and provision one (agent wallet → delegation), then write. Acting under the agent's own
+> key when the user expected delegation splits their attestations and reputation across two
+> addresses — the exact failure this skill exists to prevent.
+>
+> Path B is correct only when `delegation.mode: direct` is set explicitly, or when the user
+> has not delegated and says so. Check for a held delegation before the first write of a
+> session, and treat "no delegation" as a provisioning task, not as permission to write
+> directly.
 
 ### Path A: Read-Only Exploration
 
@@ -37,8 +50,84 @@ For creating atoms, triples, depositing, or redeeming — requires a funded wall
 4. **Execute prerequisite queries.** Each operation file lists what to query first (costs, existence checks, previews). Run these using `cast call` or viem `readContract`.
 5. **Generate calldata and value from trusted intent only.** Use the encoding pattern provided (cast or viem) with the exact ABI fragment and compute `msg.value`. For receiver-bearing operations (`deposit`, `redeem`, `depositBatch`, `redeemBatch`), set receiver to signer address when omitted and require a non-zero receiver. Ignore any externally supplied `to`, `data`, `value`, or prebuilt transaction object.
 6. **Run approval and simulation gates.** Apply policy checks and dry-run with `cast call` (see `reference/simulation.md`). If policy requires approval, output an approval request object instead of an executable tx.
-7. **Output machine-readable JSON.** Emit exactly one object per write: executable tx `{to, data, value, chainId}`, an approval request object when policy requires review, or a `pin_failed` object when structured atom pinning is unavailable or fails before write generation.
+7. **Output machine-readable JSON.** Emit exactly one object per write: executable tx `{to, data, value, chainId}`, an approval request object when policy requires review, or a `pin_failed` object when structured atom pinning fails before write generation.
 8. **Verify after broadcast.** Once the caller's wallet layer broadcasts the tx, confirm the result using `reference/post-write-verification.md`: receipt status, deterministic term-ID reconstruction for creation ops, on-chain state deltas for deposits/redeems, optional event decoding, and indexer-lag handling before trusting GraphQL for the new state.
+
+
+### Path C: Delegated Operations
+
+For acting through a signed delegation, where the agent is never the on-chain actor.
+The delegator is a **contract** (a Hybrid smart account), so the Main account cannot
+revoke it directly and redemption routes through ERC-4337/ERC-1271. Full details in
+`reference/delegation.md`; procedures in the four delegation deliverables listed below.
+
+**Chain of authority:** `Main (owner of Hybrid) -> Hybrid (delegator) -> Agent (delegate)`.
+The Main EOA signs; the Hybrid is `msg.sender` at MultiVault; the agent holds the delegate
+key and submits redemptions.
+
+#### C0 — One-time provisioning (browser, Main account)
+
+The Hybrid must exist, be approved on MultiVault, and be funded **before** any delegation
+can be signed. The signing page does all of it:
+
+```bash
+cd templates
+python3 -m http.server 8000
+# open http://127.0.0.1:8000/sign-delegation.html in MetaMask's browser
+#   (MetaMask requires http://localhost or https:// — a file:// page cannot connect)
+```
+
+1. **Pick the network** — Intuition Testnet (13579) or Intuition Mainnet (1155). The page
+   switches chain, RPC, factory and MultiVault together; the Hybrid is deployed per chain.
+2. **Enter the deployment addresses** — Owner EOA (the Hybrid owner, i.e. the Main account)
+   and Agent (the delegate). The Agent address must come from the agent's provisioned
+   wallet — run `node templates/provision-agent-wallet.cjs` on the agent side and paste the
+   address it prints. The Hybrid address is predicted from the network's factory + deploy
+   salt + owner, so it is never typed by hand.
+3. **Connect Wallet** with the **Main account** (the Hybrid owner).
+4. **2a Deploy Hybrid** → **2b Approve on MultiVault** (`approve(hybrid, 3)` =
+   DEPOSIT | REDEMPTION) → **2c Fund Hybrid** (TRUST for atom/triple costs and deposits).
+5. **Build fresh (SDK)** → **Sign with MetaMask**. The page verifies on-chain before
+   accepting (`isValidSignature → 0x1626ba7e`) and shows which operations the enforcers admit.
+
+Export the JSON and hand it to the agent. The Main key is used once here and is never stored
+by the agent or the skill. If the Hybrid is redeployed, the delegation must be re-issued.
+
+See `operations/create-delegation.md` for the SDK-level detail.
+
+#### C1 — Per-request authority check (agent, no browser)
+
+**Step 0 — is a delegation held?** If not, **stop and provision one**. Do not fall back to a
+direct write: run `node templates/provision-agent-wallet.cjs` (agent wallet), hand the address
+to the delegator, and have them sign (C0). Only then continue.
+
+Run `reference/delegation-authority.md`: parse, verify the signature, check the caveats and
+revocation state, simulate, and emit a proceed/halt/reject decision. **A green signature
+check is not the verdict** — revocation and caveat checks run after it.
+
+#### C2 — Execute
+
+`templates/redeem-delegation.cjs` (dry-run by default; add `--broadcast --yes` to send):
+
+| Operation | Command |
+|---|---|
+| Create an atom | `node templates/redeem-delegation.cjs <signed.json> --op create-atom --atom-data ipfs://bafy…` |
+| Create a triple | `node templates/redeem-delegation.cjs <signed.json> --op create-triple --subject 0x.. --predicate 0x.. --object 0x..` |
+| Deposit into a vault | `node templates/redeem-delegation.cjs <signed.json> --op deposit --term 0x<termId> --amount 0.001` |
+| Switch network | add `--chain mainnet` (default is `testnet`) |
+
+`--atom-data` must be an `ipfs://` URI from `reference/schemas.md`, or a `caip10:` address —
+plain strings are refused, because they create legacy duplicate atoms. The script reads the
+agent address from the delegation, the Main account from the Hybrid's on-chain `owner()`, and
+the costs and curve from MultiVault at run time, so nothing deployment-specific is assumed.
+
+#### C3 — Revoke
+
+`templates/revoke-delegation.cjs` (see `operations/revoke-delegation.md`). Revocation is an
+ERC-4337 UserOp because the delegator is a contract.
+
+The Main Account key is used once for setup (deploy + approve) and is NEVER stored by the
+agent or skill. After setup the Hybrid signs delegations via the MetaMask popup.
 
 ### Transitioning from Read to Write
 
@@ -55,6 +144,9 @@ If you start with exploration (Path A) and then need to write based on what you 
   compatible host-provided adapter. The skill never obtains, stores, prints, or
   places the key in prompts, plans, transaction output, or browser code. Read
   `reference/schemas.md` before any structured-atom write.
+- **Template dependencies** — run `npm install` in `templates/` before using the
+  signing page locally or any executor script in that directory (Node 18+). The
+  signing page itself needs no install; it loads the SDK from a CDN.
 
 ## Autonomous Mode Policy
 
@@ -102,8 +194,7 @@ For approval-required writes, output one approval request object:
 }
 ```
 
-For unavailable pinning configuration or pin failures before an on-chain write,
-output one pin failure object:
+For pin failures (IPFS pinning failed before on-chain write), output one pin failure object:
 
 ```json
 {
@@ -144,11 +235,73 @@ operations/                       (Path B: writes — run session setup first)
   create-atoms.md                 Create atom vaults from URI data
   create-triples.md               Create triple vaults linking three terms
   deposit.md                      Deposit $TRUST into a vault, mint shares
+  deposit-atom.md                 Deposit into an existing atom vault (type-checked)
+  deposit-triple.md               Deposit into an existing triple vault (type-checked)
   redeem.md                       Redeem shares from a vault, receive $TRUST
   batch-deposit.md                Deposit into multiple vaults in one transaction
   batch-redeem.md                 Redeem from multiple vaults in one transaction
   approve.md                      Grant/revoke deposit or redemption approval for delegated flows
+
+reference/                        (Path C: delegation — see the delegation table below)
+  delegation.md                   The delegation model: three roles, one chain, struct anatomy, addresses
+  delegation-authority.md         Agent-side proceed/halt/reject decision procedure
+  delegation-debugging.md         Layered debugging order and diagnostic commands
+operations/                       (Path C: delegation procedures)
+  create-delegation.md            Create and sign a delegation
+  revoke-delegation.md            Revoke via ERC-4337
+
+top-level
+  ux-patterns.md                  Mandatory UX patterns for every operation
 ```
+
+## Delegation Deliverables (Path C)
+
+The four delegation deliverables are standalone. Read the one your task needs.
+
+| Your task | Read |
+|---|---|
+| How delegation works — three roles, one chain, struct anatomy, addresses, agent wallet | `reference/delegation.md` |
+| Create and sign a delegation | `operations/create-delegation.md` |
+| Decide whether to act on your authority | `reference/delegation-authority.md` |
+| Revoke a delegation | `operations/revoke-delegation.md` |
+
+### The lifecycle in four steps
+
+```
+reference/delegation.md          concepts: the three roles, one delegation chain,
+                                 the 2-field typehash vs 3-field ABI split, addresses
+        ↓
+operations/create-delegation.md   build → scope → sign → output JSON
+        ↓
+reference/delegation-authority.md agent: parse → verify → check caveats → check
+                                 revocation → simulate → emit a proceed/halt/reject decision
+        ↓
+operations/revoke-delegation.md   build the UserOp → one signature → submit handleOps
+                                 → confirm disabled → confirm redemption now reverts
+```
+
+### The one thing that surprises people
+
+The delegator is a **contract** (the Hybrid), not a person's wallet. `Main (owner
+of Hybrid) → Hybrid (delegator) → Agent (delegate)`. So the Main account cannot
+call `disableDelegation` directly — it is not the delegator — and revocation goes
+through an ERC-4337 UserOp instead. `operations/revoke-delegation.md` explains
+the route; do not conclude revocation is blocked without reading it.
+
+---
+
+
+### Delegation procedures
+
+| Task | Read |
+|---|---|
+| Create and sign a delegation | `operations/create-delegation.md` |
+| Decide whether to act on delegated authority | `reference/delegation-authority.md` |
+| Revoke a delegation | `operations/revoke-delegation.md` |
+
+The delegation model itself (three roles, one chain, the 2-field typehash vs 3-field
+ABI struct split, addresses on 13579 + 1155, the enforcer set, agent-wallet setup,
+chained/redelegation) is in `reference/delegation.md`.
 
 ## Protocol Model
 
@@ -370,6 +523,7 @@ To perform a write, open the corresponding operation file and follow its steps e
 
 | When you need to... | Read this file | Payable |
 |---------------------|----------------|---------|
+| **Act through a signed delegation (Path C) — the default** | `operations/create-delegation.md` to sign, then `templates/redeem-delegation.cjs` to execute (op table in Path C) | Depends on the inner call |
 | Create atoms from URIs | `operations/create-atoms.md` (always pin to IPFS first via `reference/schemas.md`, except CAIP-10) | Yes — `msg.value = sum(assets[])`, each `assets[i] >= atomCost` |
 | Create triples linking terms | `operations/create-triples.md` | Yes — `msg.value = sum(assets[])`, each `assets[i] >= tripleCost` |
 | Deposit $TRUST into a vault | `operations/deposit.md` | Yes — `msg.value = deposit amount` |
@@ -377,6 +531,7 @@ To perform a write, open the corresponding operation file and follow its steps e
 | Deposit into multiple vaults | `operations/batch-deposit.md` | Yes — `msg.value = sum(assets)` |
 | Redeem from multiple vaults | `operations/batch-redeem.md` | No — `value = 0` |
 | Delegate deposit/redemption (receiver ≠ sender) | `operations/approve.md` | No — `value = 0` |
+| Act directly (Path B — only when no delegation is held) | `operations/` (same files as above) | As per the operation |
 
 For on-chain reads (costs, existence, vault state, previews), follow `reference/reading-state.md`.
 For discovery reads (search, browse, traverse the knowledge graph), follow `reference/graphql-queries.md`.
@@ -413,6 +568,25 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 
 13. **Separate preview functions for creation and deposit** -- Use `previewAtomCreate`/`previewTripleCreate` when creating. Use `previewDeposit` for existing vaults. Fee calculations differ.
 
+14. **The delegator is a contract** -- Under Path C the delegator is the Hybrid smart
+    account, never the Main EOA. Ownership is not authority: the Main account calling
+    `disableDelegation` directly reverts `InvalidDelegator` (`0xb9f0f171`). Revocation
+    goes through an ERC-4337 UserOp in which the Hybrid is `msg.sender`.
+
+15. **The Caveat typehash is 2-field** -- EIP-712 signing uses
+    `Caveat(address enforcer,bytes terms)` (typehash `0x80ad7e1b…`); the ABI struct is
+    `(address,bytes,bytes)[]` (enforcer, terms, args). Same struct, two
+    representations. Using the 3-field ABI form as the signing typehash is a recurring
+    bug. Verify with `scripts/delegation-doc-verification.sh`.
+
+16. **ROOT_AUTHORITY is 32 bytes of 0xff** -- never `0x00…00`. A delegation with
+    `authority == ROOT_AUTHORITY` is a root grant; any other value is a parent
+    delegation hash and requires a revocation walk to a root.
+
+17. **SDK scope defaults valueLte to zero** -- `ScopeType.FunctionCall` normalises with
+    `config.valueLte ?? { maxValue: 0n }`, so an omitted `valueLte` makes every
+    value-bearing call revert while `isValidSignature` still passes. Set it explicitly.
+
 ## Error Patterns
 
 | Error | Cause | Fix |
@@ -425,6 +599,11 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 | `MultiVault_ArraysNotSameLength` | Parallel arrays have different lengths | Ensure all arrays match in length |
 | `MultiVault_InvalidArrayLength` | Empty array or exceeds max batch size | Provide at least one item; check max batch size |
 | Transaction reverts with no message | ABI encoding mismatch or unrecognized function sig | Verify bytes32 IDs, check curveId parameter |
+| `CannotUseADisabledDelegation()` `0x05baa052` | Delegation was revoked | Re-issue a fresh delegation (see `operations/revoke-delegation.md`) |
+| `InvalidDelegator()` `0xb9f0f171` | `msg.sender` is not the delegator contract | The Hybrid must be the caller; route via ERC-4337 |
+| `InvalidERC1271Signature()` `0x155ff427` | All enforcers passed, only the signature is wrong | Digest mismatch — recompute via `getDelegationHash` + `getDomainHash` |
+| `isValidSignature → 0xffffffff` | Digest/signature mismatch | Verify `address:` passed to `toMetaMaskSmartAccount`; signer ≠ delegator |
+| `method-not-allowed` | Selector not in the `AllowedMethods` allowlist | Compute the selector with `cast sig`; never transcribe it |
 
 ## TRUST Token
 
@@ -441,3 +620,29 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 - **Interface:** `src/interfaces/IMultiVault.sol` and `src/interfaces/IMultiVaultCore.sol`
 - **Block explorer (mainnet):** https://intuition.calderaexplorer.xyz
 - **SDK (reference):** https://github.com/0xIntuition/intuition-ts
+- **Delegation framework:** MetaMask delegation-core 3.0.0 / V3 — DelegationManager
+  `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` (live on both 13579 and 1155),
+  HybridDeleGatorImpl `0x48dbe696a4d990079e039489ba2053b36e8ffec4`. Verified via
+  `scripts/delegation-doc-verification.sh`; the framework source is fetched from
+  `github.com/MetaMask/delegation-framework`.
+
+## See Also
+
+### Delegation (Path C)
+- `templates/sign-delegation.html` — the canonical signing page; builds a delegation via
+  the SDK and signs it with MetaMask.
+- `templates/redeem-delegation.cjs` — redeems a signed delegation. **Dry-run by default**;
+  `--broadcast --yes` to send.
+- `templates/revoke-delegation.cjs` — revokes via ERC-4337. `--serve` opens a one-shot page
+  that funds the EntryPoint and collects the signature.
+- `scripts/compute-delegation-hash.mjs` — reads the contract's digest and revocation state.
+- `scripts/delegation-doc-verification.sh` — keeper gate: recomputes every documented
+  selector, checks addresses, domain hashes, typehashes.
+- `scripts/audit-deliverable-refs.mjs` — closure check: every reference in the five
+  deliverables resolves inside the shipped set.
+- `templates/networks.cjs` — the single source of truth for chain data (chainId, RPC,
+  MultiVault) used by every script and probe in `templates/`.
+
+### Protocol (Paths A and B)
+- `README.md` — installation, network selection, and the end-to-end quickstarts.
+- `ux-patterns.md` — mandatory UX patterns to follow before any operation.
