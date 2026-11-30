@@ -7,13 +7,13 @@ reviewers can reason about it, and so hosts that redeem with their own code appl
 | # | Check | Fails with |
 |---|---|---|
 | 1 | The record's `chainId` is the session chain, and its DelegationManager is `0xdb9B…7dB3` | `authority_wrong_chain`, `authority_wrong_manager` |
-| 2 | `delegate` is this agent's address (OWS `intuition-agent`) | `authority_wrong_delegate` |
+| 2 | `delegate` is this agent's address (the OWS wallet in `~/.intuition/agent.json`), and the record's delegator matches the signed one (B3: the account itself) | `authority_wrong_delegate`, `authority_tampered` |
 | 3 | The EIP-712 struct hash recomputed from the stored delegation equals the stored `delegationHash` | `authority_tampered` |
 | 4 | The stored `permissionContext` is exactly `abi.encode([delegation])` | `authority_tampered` |
 | 5 | `authority` is ROOT (`0xff…ff`); chained delegations are not used | `authority_unsupported_chain` |
 | 6 | `disabledDelegations(hash)` is false and the DelegationManager is not `paused()` | `authority_revoked`, `authority_paused` |
 | 7 | If a TimestampEnforcer caveat exists: `block.timestamp + 60s < validBefore` (chain time, not the local clock) | `authority_expired` |
-| 8 | The delegator has code (7702 designator or deployed Hybrid) | `authority_not_executable` |
+| 8 | The delegator is the expected kind: B3 → EOA with the 7702 designator to EIP7702StatelessDeleGator; B2 → deployed Hybrid DeleGator | `authority_not_executable` |
 | 9 | The exact `redeemDelegations` call simulates successfully from the agent | `simulation_failed` + decoded reason |
 
 Check 9 proves caveat compliance (targets, methods, receiver/creator pin, caps, periods) and executability
@@ -32,6 +32,9 @@ Before any delegation is stored (B3 `sign-eoa`, B2 setup server):
 - B2: the smart account is a deployed Hybrid DeleGator whose `owner()` is the connected EOA, and the
   caveats equal the ones the server derives itself from the requested scope, cap and expiry (a page that
   submits anything else is refused).
+- B2 ERC-7715 budgets: leaf delegated to the agent, root signed by the connected account, a periodic
+  native-token limit present, an AllowedTargets caveat restricting transfers to exactly the one payee
+  (smart account or agent), not revoked, and deployment dependencies (if any) only via SimpleFactory.
 
 ## Decision
 

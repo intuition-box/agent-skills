@@ -20,18 +20,20 @@ import { build } from "esbuild";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { deleGatorAbi } from "../core/abi.js";
 import { accountKind, assertDomain, publicClient, supportsCreateFor } from "../core/client.js";
-import { bool, fail, log, main, out, parseArgs, str } from "../core/cli.js";
+import { bool, chainFlag, fail, log, main, out, parseArgs, str } from "../core/cli.js";
 import { delegationHash, fromJson, permissionContext, toJson, type DelegationJson } from "../core/delegation.js";
 import { FRAMEWORK, resolveNetwork } from "../core/networks.js";
 import { DEFAULTS, buildScope, type ScopeName } from "../core/scopes.js";
-import { listRecords, loadAgentConfig, loadBudget, loadDelegation, saveBudget, saveDelegation, type BudgetRecord, type DelegationRecord } from "../core/store.js";
+import { loadAgentConfig, loadBudget, loadHistory, saveBudget, saveDelegation, type BudgetPurpose, type BudgetRecord, type DelegationRecord } from "../core/store.js";
+import { delegationManagerAbi } from "../core/abi.js";
+import { hybridAccount } from "../core/hybrid.js";
 import { checkSignedDelegation, decodePermissionContext } from "../core/verify.js";
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web");
 
 main(async () => {
   const args = parseArgs();
-  const net = resolveNetwork(str(args, "chain"));
+  const net = resolveNetwork(chainFlag(args, true));
   const client = publicClient(net);
   const agentCfg = loadAgentConfig() ?? fail("no_agent", "run provision-agent first");
   const agent = agentCfg.address;
@@ -142,44 +144,83 @@ main(async () => {
     return { saved: scope, hash: rec.delegationHash };
   }
 
-  /** Store an ERC-7715 grant (MetaMask response) after structural checks. */
+  /**
+   * Store an ERC-7715 grant (MetaMask response). Trust nothing in the JSON that the signed permission
+   * context doesn't prove: the leaf must be delegated to the agent, the root signed by the connected
+   * account, a periodic native-token limit present, and the transfers restricted to exactly one payee
+   * (smart account for "smart-account", agent for "gas") by an AllowedTargets caveat.
+   */
   async function acceptBudget(body: any) {
     const account = addr(body.account, "account");
+    const purpose = body.purpose as BudgetPurpose;
+    if (purpose !== "smart-account" && purpose !== "gas") throw new Error("purpose must be smart-account or gas");
+    const expectedPayee = purpose === "gas" ? agent : (await hybridAccount(client, account)).address;
     const r = body.response;
     if (!r || typeof r.context !== "string" || !isHex(r.context)) throw new Error("missing permission context");
     const chainId = typeof r.chainId === "string" ? Number(BigInt(r.chainId)) : Number(r.chainId);
     if (chainId !== net.chainId) throw new Error(`permission is for chain ${chainId}`);
     if (getAddress(r.to) !== agent) throw new Error("permission must be granted to the agent");
-    const p = r.permission ?? {};
-    if (p.type !== "native-token-periodic") throw new Error("expected a native-token-periodic permission");
+    if (r.permission?.type !== "native-token-periodic") throw new Error("expected a native-token-periodic permission");
+    const dm = r.delegationManager ? getAddress(r.delegationManager) : FRAMEWORK.delegationManager;
+    if (dm !== FRAMEWORK.delegationManager) throw new Error(`unexpected DelegationManager ${dm}`);
+    const deps: { factory: Address; factoryData: Hex }[] = Array.isArray(r.dependencies) ? r.dependencies : [];
+    for (const d of deps)
+      if (getAddress(d.factory) !== FRAMEWORK.simpleFactory) throw new Error(`unexpected deployment dependency ${d.factory} — refusing`);
+
     const chain = decodePermissionContext(r.context as Hex);
     if (!chain.length || getAddress(chain[0]!.delegate) !== agent) throw new Error("permission context is not delegated to the agent");
     if (getAddress(chain[chain.length - 1]!.delegator) !== account) throw new Error("permission root is not the connected account");
-    const rules: any[] = Array.isArray(r.rules) ? r.rules : [];
-    const payees = rules.find((x) => x?.type === "payee")?.data?.addresses ?? null;
-    const expiry = rules.find((x) => x?.type === "expiry")?.data?.timestamp ?? null;
+    const caveats = chain.flatMap((d) => d.caveats);
+    const E = FRAMEWORK.enforcers;
+    const periodic = caveats.find((c) => getAddress(c.enforcer) === E.nativeTokenPeriodTransfer);
+    if (!periodic || periodic.terms.length !== 2 + 192) throw new Error("no periodic native-token limit in the permission");
+    const payeeLocked = caveats.some(
+      (c) => getAddress(c.enforcer) === E.allowedTargets && c.terms.length === 42 && getAddress(c.terms) === expectedPayee,
+    );
+    if (!payeeLocked)
+      throw new Error(`the permission is not restricted to paying only ${expectedPayee} — refusing (use a one-time transfer instead)`);
+    for (const d of chain) {
+      const off = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [delegationHash(d)] });
+      if (off) throw new Error("this permission is already revoked");
+    }
+    const t = periodic.terms.slice(2);
+    const expiryCaveat = caveats.find((c) => getAddress(c.enforcer) === E.timestamp);
     const rec: BudgetRecord = {
       version: 1,
       kind: "budget-7715",
+      purpose,
+      payee: expectedPayee,
       chainId: net.chainId,
       account,
       to: agent,
-      permissionType: p.type,
-      periodAmountWei: BigInt(p.data.periodAmount).toString(),
-      periodSeconds: Number(p.data.periodDuration),
-      startTime: p.data.startTime ? Number(p.data.startTime) : null,
-      expiry: expiry === null ? null : Number(expiry),
-      payees: payees ? payees.map((a: string) => getAddress(a)) : null,
+      permissionType: r.permission.type,
+      periodAmountWei: BigInt("0x" + t.slice(0, 64)).toString(),
+      periodSeconds: Number(BigInt("0x" + t.slice(64, 128))),
+      startTime: Number(BigInt("0x" + t.slice(128, 192))),
+      expiry: expiryCaveat ? Number(BigInt("0x" + expiryCaveat.terms.slice(2 + 32))) || null : null,
       context: r.context,
-      delegationManager: r.delegationManager ? getAddress(r.delegationManager) : FRAMEWORK.delegationManager,
-      dependencies: Array.isArray(r.dependencies) ? r.dependencies : [],
+      delegationManager: dm,
+      dependencies: deps,
       createdAt: new Date().toISOString(),
     };
-    if (rec.delegationManager !== FRAMEWORK.delegationManager) throw new Error(`unexpected DelegationManager ${rec.delegationManager}`);
     const path = saveBudget(rec);
     saved.push(path);
-    log(`saved 7715 budget → ${path}`);
-    return { saved: "budget-7715" };
+    log(`saved 7715 ${purpose} budget → ${path}`);
+    return { saved: `budget-7715-${purpose}`, payee: expectedPayee, periodAmountWei: rec.periodAmountWei, periodSeconds: rec.periodSeconds };
+  }
+
+  /** Every delegation ever stored for the account, with its on-chain state (for the Manage panel). */
+  async function state(account: Address) {
+    const recs = loadHistory(net.chainId, account).filter((r) => r.path === "b2");
+    const withState = [];
+    for (const r of recs) {
+      const disabled = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [r.delegationHash] });
+      withState.push({ ...r, disabled });
+    }
+    return {
+      delegations: withState,
+      budgets: { "smart-account": loadBudget(net.chainId, account, "smart-account"), gas: loadBudget(net.chainId, account, "gas") },
+    };
   }
 
   const server = createServer(async (req, res) => {
@@ -204,9 +245,7 @@ main(async () => {
           defaults: DEFAULTS,
         });
       if (req.method === "GET" && url.pathname === "/api/state") {
-        const account = addr(url.searchParams.get("account"), "account");
-        const recs = (["positions", "create"] as const).map((s) => loadDelegation(net.chainId, account, s)).filter(Boolean);
-        return send(res, 200, { delegations: recs, budget: loadBudget(net.chainId, account), files: listRecords(net.chainId, account) });
+        return send(res, 200, await state(addr(url.searchParams.get("account"), "account")));
       }
       if (req.method === "POST" && url.pathname === "/api/delegation") return send(res, 200, await acceptDelegation(await readBody(req)));
       if (req.method === "POST" && url.pathname === "/api/budget") return send(res, 200, await acceptBudget(await readBody(req)));
@@ -229,12 +268,14 @@ main(async () => {
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", () => resolve()));
   port = (server.address() as any).port;
   const pageUrl = `http://127.0.0.1:${port}/#t=${token}`;
-  log(`\nB2 setup page for Intuition ${net.name}: ${pageUrl}\nOpen it in the browser where MetaMask is installed. Stop with Ctrl-C when done.\n`);
+  log(`\nB2 setup page for Intuition ${net.name}: ${pageUrl}\nOpen it in the browser where MetaMask is installed. The server keeps running until the user clicks "I'm done" (or Ctrl-C).\n`);
   out({ status: "listening", chain: net.name, url: pageUrl, agent, createForSupported: createFor });
   if (!bool(args, "no-open")) {
     const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
     try {
-      spawn(opener, [pageUrl], { stdio: "ignore", detached: true }).unref();
+      const child = spawn(opener, [pageUrl], { stdio: "ignore", detached: true });
+      child.on("error", () => log(`could not open a browser automatically — open ${pageUrl} yourself`));
+      child.unref();
     } catch {}
   }
   process.on("SIGINT", finish);

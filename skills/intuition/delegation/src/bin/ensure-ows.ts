@@ -16,11 +16,11 @@ const TESTED = "1.4.5";
 const MIN = [1, 4, 0];
 
 function findOws(): { bin: string; version: string } | null {
-  const candidates = ["ows", join(homedir(), ".ows", "bin", "ows")];
+  const candidates = process.platform === "win32" ? ["ows.cmd", "ows"] : ["ows", join(homedir(), ".ows", "bin", "ows")];
   for (const bin of candidates) {
-    if (bin !== "ows" && !existsSync(bin)) continue;
+    if (bin.includes("/") && !existsSync(bin)) continue;
     try {
-      const v = execFileSync(bin, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+      const v = execFileSync(bin, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" }).trim();
       const m = v.match(/(\d+)\.(\d+)\.(\d+)/);
       if (m) return { bin, version: m[0] };
     } catch {}
@@ -39,7 +39,8 @@ main(async () => {
   let found = findOws();
   if (found && atLeast(found.version)) return out({ status: "ok", ows: found.bin, version: found.version });
 
-  const command = ["npm", "install", "-g", `@open-wallet-standard/core@${TESTED}`];
+  // --ignore-scripts: the package ships prebuilt native binaries as optional dependencies; no install hooks needed.
+  const command = ["npm", "install", "-g", "--ignore-scripts", `@open-wallet-standard/core@${TESTED}`];
   if (!bool(args, "install"))
     return out({
       status: found ? "outdated" : "missing",
@@ -51,7 +52,8 @@ main(async () => {
 
   log(`installing OWS: ${command.join(" ")}`);
   try {
-    execFileSync(command[0]!, command.slice(1), { stdio: ["ignore", "inherit", "inherit"] });
+    // npm output to stderr (stdout is the JSON result); a shell is needed for npm.cmd on Windows.
+    execFileSync(command[0]!, command.slice(1), { stdio: ["ignore", 2, 2], shell: process.platform === "win32" });
   } catch (e: any) {
     fail("install_failed", `npm install failed: ${e?.message ?? e}. Fall back to B1 and show the user ${command.join(" ")}`);
   }

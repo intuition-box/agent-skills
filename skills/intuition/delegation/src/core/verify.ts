@@ -15,6 +15,7 @@ import {
   type Delegation,
 } from "./delegation.js";
 import { FRAMEWORK, type Network } from "./networks.js";
+import { accountKind } from "./client.js";
 import type { DelegationRecord } from "./store.js";
 
 export type SignatureCheck = { hash: Hex; hashMatchesChain: boolean; erc1271Ok: boolean; ecdsaSigner: Address | null; disabled: boolean };
@@ -73,7 +74,10 @@ export async function authorityGate(client: PublicClient, net: Network, rec: Del
   if (rec.delegationManager.toLowerCase() !== FRAMEWORK.delegationManager.toLowerCase())
     return no("wrong_manager", `unexpected DelegationManager ${rec.delegationManager}`);
   const d = fromJson(rec.delegation);
-  if (d.delegate.toLowerCase() !== agent.toLowerCase()) return no("wrong_delegate", `delegation is for ${d.delegate}, agent is ${agent}`);
+  if (d.delegate.toLowerCase() !== agent.toLowerCase())
+    return no("wrong_delegate", `delegation is for ${d.delegate}, agent is ${agent} (was the agent wallet changed? see provision-agent)`);
+  if (d.delegator.toLowerCase() !== rec.delegator.toLowerCase()) return no("tampered", "record delegator differs from the signed delegation");
+  if (rec.path === "b3" && d.delegator.toLowerCase() !== rec.account.toLowerCase()) return no("tampered", "B3 delegator must be the account");
   const h = delegationHash(d);
   if (h.toLowerCase() !== rec.delegationHash.toLowerCase()) return no("tampered", "stored hash does not match the delegation struct");
   if (permissionContext([d]).toLowerCase() !== rec.permissionContext.toLowerCase())
@@ -92,8 +96,10 @@ export async function authorityGate(client: PublicClient, net: Network, rec: Del
     const now = (await client.getBlock({ blockTag: "latest" })).timestamp;
     if (before !== 0n && now + 60n >= before) return no("expired", `delegation expired at ${new Date(Number(before) * 1000).toISOString()}`);
   }
-  const code = await client.getCode({ address: d.delegator });
-  if (!code || code === "0x") return no("not_executable", "delegator has no code (7702 upgrade missing or reverted)");
+  const kind = await accountKind(client, d.delegator);
+  const expected = rec.path === "b3" ? "7702-delegator" : "hybrid";
+  if (kind !== expected)
+    return no("not_executable", `delegator ${d.delegator} is "${kind}", expected "${expected}"${rec.path === "b3" && kind === "eoa" ? " (the EIP-7702 upgrade was reset)" : ""}`);
   return { ok: true, delegation: d };
 }
 

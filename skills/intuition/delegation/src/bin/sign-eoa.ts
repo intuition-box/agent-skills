@@ -1,42 +1,65 @@
 /**
  * B3 setup — the user's own EOA acts as delegator after an EIP-7702 upgrade.
- * Run BY THE USER in their own terminal, while their key is temporarily imported in OWS:
+ * Run BY THE USER, in their own terminal (the agent gives them this one command):
  *
- *   ows wallet import --name sign-me --private-key        # hidden prompt; never paste the key in the chat
- *   node <skill>/delegation/run.mjs sign-eoa --chain mainnet --wallet sign-me
- *   ows wallet delete --wallet sign-me --confirm
+ *   node <skill>/delegation/run.mjs sign-eoa --chain mainnet
  *
- * Steps: domain check → 7702 upgrade to EIP7702StatelessDeleGator if needed (authorization signed by the
- * user's key, transaction sent and paid by the agent) → for each scope: show what it allows, sign with
- * OWS, verify (struct hash vs chain, ECDSA signer, ERC-1271) → save to ~/.intuition/delegations.
+ * The script asks for the limits first, then for the private key at a hidden prompt. The key is
+ * imported into a throwaway OWS vault in a fresh temp directory, used to sign, and the directory is
+ * deleted when the script ends — even on error. It never reaches the agent's vault, the environment,
+ * the chat, or any file that outlives the run.
  *
- * Flags (all optional when run interactively; required in non-interactive runs):
- *   --scopes positions,create[,gas]     which delegations to sign (default: positions,create + gas prompt)
- *   --cap-positions <TRUST|none>        cumulative TRUST the agent may deposit (none = no cap)
- *   --cap-create <TRUST|none>           cumulative TRUST the agent may spend creating atoms/triples
- *   --expiry-days <n|none>              default 30
- *   --gas-amount <TRUST> --gas-days <n> recurring refill of the agent's gas (default 1 TRUST / 7 days)
- *   --yes                               skip the final confirmation (non-interactive)
+ * Steps: domain check → limits → key → 7702 upgrade to EIP7702StatelessDeleGator if needed
+ * (authorization signed by the user, transaction paid by the agent) → sign each scope with OWS →
+ * verify (struct hash vs chain, ECDSA signer, ERC-1271) → save → offer to revoke the delegations these
+ * replace (they stay valid on-chain otherwise).
+ *
+ * Flags:
+ *   --scopes positions,create[,gas]       which delegations to sign (default positions,create; gas is proposed)
+ *   --cap-positions <TRUST|unlimited>     cumulative TRUST the agent may deposit — required, no default
+ *   --cap-create <TRUST|unlimited>        cumulative TRUST the agent may spend creating — required, no default
+ *   --expiry-days <n|none>                default 30
+ *   --gas-amount <TRUST> --gas-days <n>   recurring refill of the agent's gas (proposed: 1 TRUST / 7 days)
+ *   --no-gas                              don't set up the refill
+ *   --wallet <ows wallet>                 use an existing OWS wallet instead of the hidden prompt (advanced, tests)
+ *   --yes                                 only with --wallet: skip prompts (all limits must be flags)
+ *   --revoke-previous                     only with --yes: revoke the delegations this run replaces
  */
-import { parseEther, type Address } from "viem";
+import type { Address } from "viem";
 import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
 import { accountKind, assertDomain, publicClient } from "../core/client.js";
 import { ask, bool, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
-import { delegationHash, delegationTypedDataJson, permissionContext, randomSalt, splitSignature, toJson, type Delegation } from "../core/delegation.js";
-import { agentWalletClient, evmAddress, signAuthorization, signTypedDataJson } from "../core/ows.js";
+import { delegationHash, delegationTypedDataJson, fromJson, permissionContext, randomSalt, splitSignature, toJson, type Delegation } from "../core/delegation.js";
+import { agentWalletClient, signAuthorization, signTypedDataJson, userWalletClient, withUserWallet, type UserWallet } from "../core/ows.js";
+import { delegationManagerAbi } from "../core/abi.js";
 import { DEFAULTS, buildScope, type ScopeName } from "../core/scopes.js";
-import { loadAgentConfig, saveDelegation, type DelegationRecord } from "../core/store.js";
+import { loadAgentConfig, loadHistory, saveDelegation, type DelegationRecord } from "../core/store.js";
 import { checkSignedDelegation } from "../core/verify.js";
 
 const DAY = 86_400;
 
-async function choose<T>(label: string, flag: string | undefined, interactive: boolean, def: string, parse: (v: string) => T): Promise<T> {
+/** Flag value, or an interactive answer (re-asked until valid). No silent defaults for limits. */
+async function choose<T>(label: string, flag: string | undefined, interactive: boolean, def: string | undefined, parse: (v: string) => T): Promise<T> {
   if (flag !== undefined) return parse(flag);
   if (!interactive) return fail("missing_argument", `${label}: pass it explicitly in non-interactive runs`);
-  return parse(await ask(label, def));
+  for (;;) {
+    const answer = await ask(label, def);
+    try {
+      return parse(answer);
+    } catch (e: any) {
+      log(`  ${e?.message ?? e}`);
+    }
+  }
 }
 
-const capParser = (label: string) => (v: string) => (v.toLowerCase() === "none" ? null : parseTrust(v, label));
+const capParser = (label: string) => (v: string) => {
+  const t = v.trim().toLowerCase();
+  if (!t) fail("bad_argument", `${label}: enter a TRUST amount, or "unlimited"`);
+  if (t === "unlimited" || t === "none") return null;
+  const wei = parseTrust(t, label);
+  if (wei === 0n) fail("bad_argument", `${label}: must be greater than 0`);
+  return wei;
+};
 const daysParser = (v: string) => {
   if (v.toLowerCase() === "none") return null;
   const n = Number(v);
@@ -44,7 +67,14 @@ const daysParser = (v: string) => {
   return n;
 };
 
-async function upgradeIfNeeded(net: Network, wallet: string, account: Address) {
+/** An "unlimited" answer is confirmed explicitly, because it lets the agent spend the whole balance. */
+async function confirmUnlimited(label: string, cap: bigint | null, interactive: boolean) {
+  if (cap !== null || !interactive) return;
+  log(`  "${label}" unlimited: the agent could spend this account's whole TRUST balance on it, until you revoke.`);
+  if (!(await confirm("  Keep it unlimited?"))) fail("cancelled", "nothing was signed — run again and enter a limit");
+}
+
+async function upgradeIfNeeded(net: Network, wallet: UserWallet, account: Address) {
   const client = publicClient(net);
   const kind = await accountKind(client, account);
   if (kind === "7702-delegator") return { upgraded: false, tx: null };
@@ -82,34 +112,38 @@ async function upgradeIfNeeded(net: Network, wallet: string, account: Address) {
 main(async () => {
   const args = parseArgs();
   const net = resolveNetwork(str(args, "chain"));
-  const wallet = str(args, "wallet") ?? fail("missing_argument", "--wallet <OWS wallet holding YOUR key, imported for this session>");
-  const interactive = isTty() && !bool(args, "yes");
+  const walletFlag = str(args, "wallet");
+  if (bool(args, "yes") && !walletFlag) fail("bad_argument", "--yes needs --wallet; the default flow is interactive and asks for your key itself");
+  const interactive = !bool(args, "yes");
+  if (interactive && !isTty()) fail("needs_terminal", "run this in your own terminal: it asks for your limits and your private key");
   const client = publicClient(net);
 
   const agentCfg = loadAgentConfig();
   if (!agentCfg) fail("no_agent", "run provision-agent first (it creates the agent wallet the delegations are granted to)");
   const agent = agentCfg!.address;
-  const account = evmAddress(wallet);
-  if (account.toLowerCase() === agent.toLowerCase()) fail("bad_argument", "the user's wallet cannot be the agent's wallet");
 
-  log(`\nB3 setup on Intuition ${net.name} (chain ${net.chainId})\n  your account: ${account}\n  agent:        ${agent}\n`);
+  log(`\nB3 setup on Intuition ${net.name} (chain ${net.chainId}) — agent ${agent}\n`);
   await assertDomain(client, net);
 
   // What to sign ----------------------------------------------------------------------------
   let scopes = (str(args, "scopes") ?? "positions,create").split(",").map((s) => s.trim()) as ScopeName[];
   for (const s of scopes) if (!["positions", "create", "gas"].includes(s)) fail("bad_argument", `unknown scope "${s}"`);
 
-  log("The agent will be able to act on Intuition for this account, within these limits:");
+  log("The agent will be able to act on Intuition for your account, within the limits you set now:");
   log("  positions — deposit into and withdraw from vaults; shares and withdrawn TRUST always go to your account.");
-  log("  create    — create atoms and triples; they are registered as created by your account.\n");
+  log("              The limit counts TRUST deposited. Withdrawals aren't counted: the agent can withdraw any");
+  log("              position of this account (the TRUST comes back to you, minus exit fees).");
+  log("  create    — create atoms and triples, registered as created by your account. The limit counts TRUST spent.\n");
 
   const capPositions = scopes.includes("positions")
-    ? await choose("Max total TRUST the agent may deposit (a number, or none):", str(args, "cap-positions"), interactive, "none", capParser("cap-positions"))
+    ? await choose("Max total TRUST the agent may deposit (an amount, or 'unlimited'):", str(args, "cap-positions"), interactive, undefined, capParser("cap-positions"))
     : null;
+  if (scopes.includes("positions")) await confirmUnlimited("deposit", capPositions, interactive);
   const capCreate = scopes.includes("create")
-    ? await choose("Max total TRUST the agent may spend creating atoms/triples (a number, or none):", str(args, "cap-create"), interactive, "none", capParser("cap-create"))
+    ? await choose("Max total TRUST the agent may spend creating atoms/triples (an amount, or 'unlimited'):", str(args, "cap-create"), interactive, undefined, capParser("cap-create"))
     : null;
-  const expiryDays = await choose("Delegations expire after how many days (or none)?", str(args, "expiry-days"), interactive, String(DEFAULTS.expiryDays), daysParser);
+  if (scopes.includes("create")) await confirmUnlimited("create", capCreate, interactive);
+  const expiryDays = await choose("Permissions expire after how many days (or 'none')?", str(args, "expiry-days"), interactive, String(DEFAULTS.expiryDays), daysParser);
   const chainNow = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
   const expiresAt = expiryDays === null ? null : chainNow + expiryDays * DAY;
 
@@ -122,74 +156,126 @@ main(async () => {
     gasDays = Number(str(args, "gas-days") ?? DEFAULTS.gasPeriodDays);
     if (!scopes.includes("gas")) scopes.push("gas");
   } else if (interactive) {
-    log("\nThe agent pays gas for every action. It can refill itself from your account, only to its own address,");
-    log(`up to a fixed amount per period (recommended ${DEFAULTS.gasPeriodAmount} TRUST every ${DEFAULTS.gasPeriodDays} days). Otherwise you top it up by hand.`);
+    log("\nThe agent pays the network fee for every action. It can refill itself from your account, only to its");
+    log(`own address, up to a fixed amount per period (recommended ${DEFAULTS.gasPeriodAmount} TRUST every ${DEFAULTS.gasPeriodDays} days). Otherwise you top it up by hand.`);
     if (await confirm("Set up the recurring gas refill?")) {
-      gasAmount = parseTrust(await ask("TRUST per period:", DEFAULTS.gasPeriodAmount), "gas amount");
-      gasDays = Number(await ask("Period in days:", String(DEFAULTS.gasPeriodDays)));
+      gasAmount = await choose("TRUST per period:", undefined, true, DEFAULTS.gasPeriodAmount, (v) => {
+        const w = parseTrust(v, "gas amount");
+        if (w === 0n) fail("bad_argument", "must be greater than 0");
+        return w;
+      });
+      gasDays = await choose("Period in days:", undefined, true, String(DEFAULTS.gasPeriodDays), (v) => {
+        const n = Number(v);
+        if (!Number.isInteger(n) || n <= 0 || n > 365) fail("bad_argument", "a whole number of days, 1–365");
+        return n;
+      });
       scopes.push("gas");
     }
   }
-  if (scopes.includes("gas") && (!Number.isInteger(gasDays) || gasDays <= 0)) fail("bad_argument", "gas period must be a whole number of days");
+  if (scopes.includes("gas") && (!Number.isInteger(gasDays) || gasDays <= 0 || gasDays > 365)) fail("bad_argument", "gas period must be a whole number of days, 1–365");
+  if (scopes.includes("gas") && gasAmount === 0n) fail("bad_argument", "gas amount must be greater than 0");
 
-  // Summary + confirmation ------------------------------------------------------------------
   const summary = {
     chain: net.name,
-    account,
     agent,
     scopes,
-    capPositions: capPositions === null ? "none" : fmt(capPositions),
-    capCreate: capCreate === null ? "none" : fmt(capCreate),
-    expires: expiresAt === null ? "never (revoke to stop)" : new Date(expiresAt * 1000).toISOString(),
-    gasRefill: scopes.includes("gas") ? `${fmt(gasAmount!)} TRUST / ${gasDays} days` : "none (manual top-up)",
+    capPositions: !scopes.includes("positions") ? "—" : capPositions === null ? "UNLIMITED" : `${fmt(capPositions)} TRUST`,
+    capCreate: !scopes.includes("create") ? "—" : capCreate === null ? "UNLIMITED" : `${fmt(capCreate)} TRUST`,
+    expires: expiresAt === null ? "never (only revoking stops it)" : new Date(expiresAt * 1000).toISOString(),
+    gasRefill: scopes.includes("gas") ? `${fmt(gasAmount!)} TRUST every ${gasDays} days, only to the agent` : "none (manual top-up)",
   };
-  log("\nAbout to sign:\n" + JSON.stringify(summary, null, 2));
-  if (interactive && !(await confirm("\nSign these delegations?"))) fail("cancelled", "nothing was signed");
+  log("\nYou are about to sign:\n" + JSON.stringify(summary, null, 2) + "\n");
 
-  // 1. EIP-7702 upgrade ----------------------------------------------------------------------
-  log("\n▸ Smart-account check (EIP-7702 → EIP7702StatelessDeleGator)");
-  const upgrade = await upgradeIfNeeded(net, wallet, account);
-  log(upgrade.upgraded ? `  ✓ upgraded in ${upgrade.tx}` : "  ✓ already upgraded");
+  await withUserWallet(walletFlag, async (wallet) => {
+    const account = wallet.address;
+    if (account.toLowerCase() === agent.toLowerCase()) fail("bad_argument", "your wallet cannot be the agent's wallet");
+    log(`Your account: ${account}`);
+    if (interactive && !(await confirm("Sign these permissions for this account?"))) fail("cancelled", "nothing was signed");
 
-  // 2. Sign + verify + save -------------------------------------------------------------------
-  const saved: Record<string, unknown> = {};
-  for (const scope of scopes) {
-    const { caveats, summary: scopeSummary } = buildScope(scope, "b3", {
-      account,
-      multiVault: net.multiVault,
-      capWei: scope === "positions" ? capPositions : scope === "create" ? capCreate : null,
-      expiresAt,
-      agent,
-      gasPeriodAmountWei: gasAmount ?? undefined,
-      gasPeriodSeconds: gasDays * DAY,
-      now: chainNow,
-    });
-    const d: Delegation = { delegate: agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" };
-    d.signature = signTypedDataJson(wallet, net, delegationTypedDataJson(d, net.chainId));
-    const v = await checkSignedDelegation(client, net, d);
-    if (!v.hashMatchesChain) fail("verify_failed", `${scope}: local struct hash differs from DelegationManager.getDelegationHash`);
-    if (v.ecdsaSigner?.toLowerCase() !== account.toLowerCase()) fail("verify_failed", `${scope}: signature does not recover to ${account}`);
-    if (!v.erc1271Ok) fail("verify_failed", `${scope}: ${account}.isValidSignature rejected the signature`);
-    const rec: DelegationRecord = {
-      version: 1,
-      kind: "delegation",
+    // 1. EIP-7702 upgrade --------------------------------------------------------------------
+    log("\n▸ Smart-account check (EIP-7702 → EIP7702StatelessDeleGator)");
+    const upgrade = await upgradeIfNeeded(net, wallet, account);
+    log(upgrade.upgraded ? `  ✓ upgraded in ${upgrade.tx}` : "  ✓ already upgraded");
+
+    // 2. Sign + verify + save -----------------------------------------------------------------
+    const saved: Record<string, unknown> = {};
+    const replaced: DelegationRecord[] = [];
+    for (const scope of scopes) {
+      const { caveats, summary: scopeSummary } = buildScope(scope, "b3", {
+        account,
+        multiVault: net.multiVault,
+        capWei: scope === "positions" ? capPositions : scope === "create" ? capCreate : null,
+        expiresAt,
+        agent,
+        gasPeriodAmountWei: gasAmount ?? undefined,
+        gasPeriodSeconds: gasDays * DAY,
+        now: chainNow,
+      });
+      const d: Delegation = { delegate: agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" };
+      d.signature = signTypedDataJson(wallet, net, delegationTypedDataJson(d, net.chainId));
+      const v = await checkSignedDelegation(client, net, d);
+      if (!v.hashMatchesChain) fail("verify_failed", `${scope}: local struct hash differs from DelegationManager.getDelegationHash`);
+      if (v.ecdsaSigner?.toLowerCase() !== account.toLowerCase()) fail("verify_failed", `${scope}: signature does not recover to ${account}`);
+      if (!v.erc1271Ok) fail("verify_failed", `${scope}: ${account}.isValidSignature rejected the signature`);
+      for (const old of loadHistory(net.chainId, account, scope)) {
+        const off = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [old.delegationHash] });
+        if (!off && old.path === "b3") replaced.push(old);
+      }
+      const rec: DelegationRecord = {
+        version: 1,
+        kind: "delegation",
+        path: "b3",
+        scope,
+        chainId: net.chainId,
+        account,
+        delegator: account,
+        delegate: agent,
+        delegationManager: FRAMEWORK.delegationManager,
+        delegationHash: delegationHash(d),
+        permissionContext: permissionContext([d]),
+        summary: scopeSummary,
+        delegation: toJson(d),
+        createdAt: new Date().toISOString(),
+      };
+      saved[scope] = { file: saveDelegation(rec), hash: rec.delegationHash };
+      log(`  ✓ ${scope} signed and verified`);
+    }
+
+    // 3. Old delegations for the same scopes stay valid on-chain until revoked ------------------
+    const revokedPrevious: string[] = [];
+    if (replaced.length) {
+      log(`\n${replaced.length} earlier permission(s) for these scopes are still valid on-chain.`);
+      const doRevoke = interactive ? await confirm("Revoke them now (your account pays a tiny fee)?") : bool(args, "revoke-previous");
+      if (doRevoke) {
+        const { client: w } = userWalletClient(net, wallet);
+        for (const old of replaced) {
+          const hash = await w.writeContract({
+            account: w.account!,
+            chain: net.chain,
+            address: FRAMEWORK.delegationManager,
+            abi: delegationManagerAbi,
+            functionName: "disableDelegation",
+            args: [fromJson(old.delegation)],
+          });
+          await client.waitForTransactionReceipt({ hash });
+          revokedPrevious.push(old.delegationHash);
+          log(`  ✓ revoked earlier ${old.scope} ${old.delegationHash.slice(0, 10)}…`);
+        }
+      } else log("  Left as is. Revoke them later with: run.mjs revoke");
+    }
+
+    log(wallet.ephemeral ? "\nDone. Your key was only held in a temporary vault, now deleted.\n" : "\nDone.\n");
+    out({
+      status: "ok",
+      chain: net.name,
       path: "b3",
-      scope,
-      chainId: net.chainId,
       account,
-      delegator: account,
-      delegate: agent,
-      delegationManager: FRAMEWORK.delegationManager,
-      delegationHash: delegationHash(d),
-      permissionContext: permissionContext([d]),
-      summary: scopeSummary,
-      delegation: toJson(d),
-      createdAt: new Date().toISOString(),
-    };
-    saved[scope] = { file: saveDelegation(rec), hash: rec.delegationHash };
-    log(`  ✓ ${scope} signed and verified`);
-  }
-
-  log(`\nDone. Now remove your key from OWS:\n  ows wallet delete --wallet ${wallet} --confirm\n`);
-  out({ status: "ok", chain: net.name, path: "b3", account, agent, upgrade, delegations: saved, next: `ows wallet delete --wallet ${wallet} --confirm` });
+      agent,
+      upgrade,
+      delegations: saved,
+      previousStillValid: replaced.length - revokedPrevious.length,
+      revokedPrevious,
+      keyHandling: wallet.ephemeral ? "temporary vault, deleted" : `existing OWS wallet "${wallet.name}"`,
+    });
+  });
 });

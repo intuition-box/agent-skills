@@ -15,8 +15,9 @@ versioned section as part of the release PR.
 
 - intuition: opt-in delegated writes, so the agent can act on the user's behalf through scoped ERC-7710 delegations (MetaMask Delegation Framework v1.3.0). B1 (unsigned transactions the user signs) stays the default.
   - B2: a smart account owned by the user's MetaMask EOA, set up from a local web page (create, approve on the MultiVault, sign permissions, fund with an ERC-7715 recurring budget or transfers, revoke/exit).
-  - B3: the user's own EOA upgraded with EIP-7702, delegations signed with OWS in the user's own terminal, optional recurring gas refill for the agent.
-  - Scopes `positions` (deposit/withdraw, receiver pinned to the user) and `create` (atoms/triples; creator pinned to the user where `createAtomsFor` exists), with optional cumulative caps and expiry (30 days recommended).
+  - B3: the user's own EOA upgraded with EIP-7702; one command in the user's own terminal asks for limits and for the key at a hidden prompt (temporary OWS vault, deleted at the end), signs, and offers to revoke replaced delegations; optional recurring gas refill for the agent; `revoke --reset` emergency switch.
+  - Scopes `positions` (deposit/withdraw, receiver pinned to the user) and `create` (atoms/triples; creator pinned to the user where `createAtomsFor` exists); caps are a required choice (no default), expiry 30 days recommended.
+  - B2 funding: two ERC-7715 recurring budgets (smart account; agent gas), each verified to pay only one address.
   - `delegation/run.mjs` scripts: `detect-host`, `ensure-ows`, `provision-agent`, `sign-eoa`, `setup-server`, `deposit`, `withdraw`, `create-atoms`, `create-triples`, `fund`, `refill-gas`, `status`, `revoke`. Pinned dependencies installed on first use into `~/.intuition/runtime/`.
   - Authority gate before every delegated write; on-chain verification before storing any delegation.
   - New docs: `reference/delegation.md`, `reference/delegation-authority.md`, `operations/delegated-write.md`, `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/revoke-delegation.md`.

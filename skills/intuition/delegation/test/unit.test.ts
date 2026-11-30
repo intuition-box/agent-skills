@@ -99,7 +99,7 @@ test("revert reasons are decoded", () => {
 });
 
 const host = (env: Record<string, string>) => {
-  const clean: Record<string, string> = { PATH: process.env.PATH!, HOME: process.env.HOME! };
+  const clean: Record<string, string> = { PATH: process.env.PATH!, HOME: process.env.HOME!, INTUITION_DELEGATION_DEV: "1" };
   const r = spawnSync(process.execPath, [join(ROOT, "run.mjs"), "detect-host"], { env: { ...clean, ...env }, encoding: "utf8" });
   return JSON.parse(r.stdout.trim().split("\n").pop()!);
 };

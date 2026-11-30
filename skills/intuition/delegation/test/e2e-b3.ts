@@ -54,10 +54,16 @@ check("sign-eoa upgrades and signs 3 delegations", signed.status === "ok" && sig
 const code = await f.client.getCode({ address: user });
 check("EOA now delegates to EIP7702StatelessDeleGator", code?.toLowerCase() === ("0xef0100" + FRAMEWORK.eip7702StatelessDeleGatorImpl.slice(2)).toLowerCase(), code);
 
-const again = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "none", "--expiry-days", "none", "--no-gas", "--yes");
+const again = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "unlimited", "--expiry-days", "none", "--no-gas", "--yes");
 check("re-signing on an upgraded EOA skips the upgrade", again.status === "ok" && again.upgrade?.upgraded === false, again);
-// restore the capped positions delegation for the rest of the test
-run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "5", "--expiry-days", "30", "--no-gas", "--yes");
+check("re-signing reports the replaced delegation as still valid", again.previousStillValid === 1, again);
+const noCap = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--expiry-days", "30", "--no-gas", "--yes");
+check("non-interactive signing without an explicit cap is refused", noCap.status === "error" && noCap.code === "missing_argument", noCap);
+const noKey = run(env, "sign-eoa", "--cap-positions", "1", "--cap-create", "1");
+check("signing without --wallet outside a terminal is refused (key is only read from a TTY)", noKey.status === "error" && noKey.code === "needs_terminal", noKey);
+// restore a capped positions delegation, revoking the two it replaces
+const restored = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "5", "--expiry-days", "30", "--no-gas", "--yes", "--revoke-previous");
+check("--revoke-previous disables every replaced delegation", restored.status === "ok" && restored.revokedPrevious?.length === 2 && restored.previousStillValid === 0, restored);
 
 // 3. agent actions --------------------------------------------------------------------------------
 const label = `intuition-skill-e2e-${Date.now()}`;
@@ -123,16 +129,24 @@ if (!LIVE) {
   await f.warp(24 * 86400);
   const expired = run(env, "deposit", "--account", user, "--term", termId, "--assets", "0.1", "--dry-run");
   check("expired delegation is refused by the authority gate", expired.status === "error" && expired.code === "authority_expired", expired);
-  run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "5", "--expiry-days", "30", "--no-gas", "--yes");
+  run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions,create", "--cap-positions", "5", "--cap-create", "1", "--expiry-days", "30", "--no-gas", "--yes");
 }
 
 // 7. status + revoke ----------------------------------------------------------------------------
 const st = run(env, "status");
 check("status lists the account with active delegations", st.status === "ok" && st.accounts?.[0]?.delegations?.positions?.state === "active", st);
 const rv = run(env, "revoke", "--wallet", "sign-me", "--scope", "positions");
-check("revoke (sent by the user's EOA) succeeds", rv.status === "ok" && /revoked/.test(rv.results?.positions ?? ""), rv);
+check("revoke (sent by the user's EOA) covers every positions delegation", rv.status === "ok" && Object.values(rv.results ?? {}).some((v: any) => /^revoked/.test(v)), rv);
 const after = run(env, "deposit", "--account", user, "--term", termId, "--assets", "0.1", "--dry-run");
 check("revoked delegation is refused", after.status === "error" && after.code === "authority_revoked", after);
+const noChain = run({ ...env, INTUITION_CHAIN: "" }, "deposit", "--account", user, "--term", termId, "--assets", "0.1", "--dry-run");
+check("write commands require --chain", noChain.status === "error" && noChain.code === "missing_argument", noChain);
+
+// emergency reset: clears the 7702 code, so nothing delegated by this account can execute
+const reset = run(env, "revoke", "--wallet", "sign-me", "--reset");
+check("revoke --reset clears the account's code", reset.status === "ok" && /tx/.test(reset.reset ?? ""), reset);
+const afterReset = run(env, "create-atoms", "--account", user, "--atom", label + "-after-reset", "--dry-run");
+check("after reset, even unrevoked delegations can't execute", afterReset.status === "error" && afterReset.code === "authority_not_executable", afterReset);
 
 // 8. live: return leftovers to the funder -------------------------------------------------------
 for (const name of ["sign-me", "e2e-agent"]) {

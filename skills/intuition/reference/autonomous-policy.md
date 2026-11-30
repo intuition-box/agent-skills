@@ -159,9 +159,10 @@ Use base-10 strings for top-level transaction fields in machine-readable JSON:
 When the agent acts on the user's behalf under an ERC-7710 delegation (`reference/delegation.md`), the
 decision flow above still applies to the **inner** MultiVault call, with these differences:
 
-- Step 6: the receiver (deposit/redeem) and creator (B2 `createAtomsFor` / `createTriplesFor`) is the
-  **user's EOA**, never the agent or the smart account. The delegation pins it on-chain; the policy check
-  must agree.
+- Step 6: the receiver (deposit/redeem) is the **user's EOA**, never the agent or the smart account; so is
+  the creator of B3 and B2 `createAtomsFor` / `createTriplesFor` creations (in B2 on a MultiVault without
+  them, the creator is the user's smart account). The delegation pins it on-chain; the policy check must
+  agree.
 - Step 7: the outer transaction targets the DelegationManager
   (`0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3`, same on both chains) with `value = 0`; allowlist it
   alongside the MultiVault.
@@ -169,8 +170,9 @@ decision flow above still applies to the **inner** MultiVault call, with these d
   `value = 0`. On-chain caps in the delegation are a second, independent limit.
 - Step 10: simulate the exact `redeemDelegations` call from the agent address; the scripts do this, and
   run the authority gate (`reference/delegation-authority.md`) first.
-- Step 11: in `manual-review` mode, run the action with `--dry-run` and present the simulated result as the
-  approval request; send only after approval.
+- Step 11: in `manual-review` mode — the default when no policy file exists — run the action with
+  `--dry-run` and present the simulated result as the approval request; send only after approval. A user
+  who wants unattended delegated writes sets `strict` or `permissive` with limits in the policy file.
 
 The delegation scripts do not read this policy file; the host's policy layer decides whether to invoke
 them. Their on-chain caps, expiry and receiver pins hold regardless of policy.

@@ -68,6 +68,7 @@
           <label class="row">Permissions expire after <input id="expiry" inputmode="numeric" /> days</label>
           <label class="check small"><input type="checkbox" id="noexpiry" /> Never expire (only revoking stops them)</label>
         </fieldset>
+        <ul id="sign-summary" class="records"></ul>
         <button id="sign" type="button" disabled>Sign in MetaMask</button>
         <p class="status" id="s4-status"></p>
       </section>
@@ -79,15 +80,17 @@
           fees.
         </p>
         <div class="choice recommended">
-          <h3>Recommended: a recurring budget</h3>
+          <h3>Recommended: recurring budgets</h3>
           <p>
-            MetaMask lets the agent claim up to a fixed amount per period from your account, to top up the smart account
-            and its own fees. Nothing moves until it is needed; you can stop it in MetaMask at any time.
+            MetaMask lets the agent claim up to a fixed amount per period from your account. Two separate budgets, each
+            able to pay <strong>only one address</strong>: one tops up your smart account, the other pays the agent's
+            network fees. Nothing moves until it is needed; you can stop them in MetaMask at any time.
           </p>
-          <label class="row">TRUST per period <input id="budget-amount" inputmode="decimal" placeholder="e.g. 10" /></label>
+          <label class="row">TRUST per period for the smart account <input id="budget-amount" inputmode="decimal" placeholder="e.g. 10" /></label>
+          <label class="row">TRUST per period for fees <input id="gas-amount" inputmode="decimal" value="0.5" /></label>
           <label class="row">Period, in days <input id="budget-days" inputmode="numeric" value="7" /></label>
-          <label class="row">Budget ends after, in days <input id="budget-expiry" inputmode="numeric" value="90" /></label>
-          <button id="budget" type="button" disabled>Grant budget in MetaMask</button>
+          <label class="row">Budgets end after, in days <input id="budget-expiry" inputmode="numeric" value="90" /></label>
+          <button id="budget" type="button" disabled>Grant budgets in MetaMask</button>
           <p class="status" id="budget-status"></p>
         </div>
         <div class="choice">
@@ -109,7 +112,7 @@
           <button id="withdraw" type="button" class="secondary" disabled>Withdraw TRUST from smart account</button>
           <button id="refresh" type="button" class="secondary" disabled>Refresh</button>
         </div>
-        <p class="note">To stop the recurring budget, open MetaMask → Permissions and remove it.</p>
+        <p class="note">To stop the recurring budgets, open MetaMask → Permissions and remove them.</p>
         <p class="status" id="s6-status"></p>
         <button id="done" type="button" class="secondary">I'm done — close setup</button>
       </section>

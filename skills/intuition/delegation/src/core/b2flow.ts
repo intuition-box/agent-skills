@@ -15,10 +15,11 @@ import {
   maxPrefund,
   revokeApprovalCalldata,
   userOpTypedData,
+  type PackedUserOp,
 } from "./hybrid.js";
 import { FRAMEWORK } from "./networks.js";
 import { buildScope, type ScopeName } from "./scopes.js";
-import { encodeFunctionData } from "viem";
+import { encodeFunctionData, parseAbi, parseEventLogs } from "viem";
 
 export interface OwnerWallet {
   address: Address;
@@ -85,16 +86,15 @@ export async function signScope(w: OwnerWallet, p: SignScopeParams): Promise<Del
 
 /**
  * Run a call *as the smart account*: owner signs a UserOp, owner's EOA submits handleOps.
- * Tops up the account's EntryPoint deposit first if its balance can't cover the prefund.
+ * The EntryPoint deposit is topped up to the full prefund from the EOA first, so the op never depends on
+ * the smart account's own balance (which the agent may spend concurrently). handleOps does not revert
+ * when the inner call fails, so success is read from the UserOperationEvent.
  */
-export async function runAsSmartAccount(client: PublicClient, w: OwnerWallet, smartAccount: Address, call: Hex, chainId: number) {
-  const op = await buildUserOp(client, smartAccount, call);
+export async function runAsSmartAccount(client: PublicClient, w: OwnerWallet, smartAccount: Address, call: Hex, chainId: number, built?: PackedUserOp) {
+  const op = built ?? (await buildUserOp(client, smartAccount, call));
   const prefund = maxPrefund(op);
-  const [bal, deposit] = await Promise.all([
-    client.getBalance({ address: smartAccount }),
-    client.readContract({ address: FRAMEWORK.entryPoint, abi: entryPointAbi, functionName: "balanceOf", args: [smartAccount] }),
-  ]);
-  if (bal + deposit < prefund)
+  const deposit = await client.readContract({ address: FRAMEWORK.entryPoint, abi: entryPointAbi, functionName: "balanceOf", args: [smartAccount] });
+  if (deposit < prefund)
     await sendAndWait(client, w, {
       to: FRAMEWORK.entryPoint,
       data: encodeFunctionData({ abi: entryPointAbi, functionName: "depositTo", args: [smartAccount] }),
@@ -117,18 +117,32 @@ export async function runAsSmartAccount(client: PublicClient, w: OwnerWallet, sm
       message: typed.message,
     }),
   );
-  return sendAndWait(client, w, { to: FRAMEWORK.entryPoint, data: handleOpsCalldata(op, w.address) });
+  const hash = await w.sendTransaction({ to: FRAMEWORK.entryPoint, data: handleOpsCalldata(op, w.address) });
+  const rc = await client.waitForTransactionReceipt({ hash });
+  if (rc.status !== "success") throw new Error(`handleOps reverted: ${hash}`);
+  const events = parseEventLogs({ abi: userOpEventAbi, logs: rc.logs, eventName: "UserOperationEvent" });
+  const mine = events.find((e) => e.args.sender.toLowerCase() === smartAccount.toLowerCase());
+  if (!mine) throw new Error(`no UserOperationEvent for ${smartAccount} in ${hash}`);
+  if (!mine.args.success) throw new Error(`the smart account call failed inside ${hash} (fee was charged; nothing else changed)`);
+  return hash;
 }
+
+const userOpEventAbi = parseAbi([
+  "event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)",
+]);
 
 export const revokeDelegation = (client: PublicClient, w: OwnerWallet, smartAccount: Address, d: DelegationJson, chainId: number) =>
   runAsSmartAccount(client, w, smartAccount, disableDelegationCall(d), chainId);
 
-/** Withdraw TRUST from the smart account back to the owner. `amount` null = everything minus the fee reserve. */
+/**
+ * Withdraw TRUST from the smart account back to the owner. `amount` null = the whole balance: the fee is
+ * paid from the EntryPoint deposit (topped up by the owner), so nothing needs to stay behind.
+ */
 export async function withdrawFromSmartAccount(client: PublicClient, w: OwnerWallet, smartAccount: Address, amount: bigint | null, chainId: number) {
   const bal = await client.getBalance({ address: smartAccount });
-  const reserve = maxPrefund(await buildUserOp(client, smartAccount, executeCall(w.address, 0n)));
-  const value = amount ?? bal - reserve;
-  if (value <= 0n) throw new Error("nothing to withdraw after keeping the fee reserve");
-  if (value + reserve > bal) throw new Error("amount too large: keep some TRUST in the smart account for this transaction's fee");
-  return runAsSmartAccount(client, w, smartAccount, executeCall(w.address, value), chainId);
+  const value = amount ?? bal;
+  if (value <= 0n) throw new Error("the smart account holds no TRUST");
+  if (value > bal) throw new Error(`the smart account only holds ${bal} wei`);
+  const op = await buildUserOp(client, smartAccount, executeCall(w.address, value));
+  return runAsSmartAccount(client, w, smartAccount, op.callData, chainId, op);
 }

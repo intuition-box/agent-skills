@@ -15,6 +15,7 @@ import {
   type OwnerWallet,
 } from "../src/core/b2flow.js";
 import type { DelegationRecord } from "../src/core/store.js";
+import { buildScope } from "../src/core/scopes.js";
 
 type Config = {
   chain: { name: string; chainId: number; rpc: string; explorer: string; symbol: string; label: string };
@@ -25,8 +26,18 @@ type Config = {
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const token = new URLSearchParams(location.hash.slice(1)).get("t") ?? "";
-history.replaceState(null, "", location.pathname); // keep the token out of the visible URL / history
+// The one-time token arrives in the URL fragment (never sent to the server in URLs). Keep it for this tab
+// only, so a reload still works, and remove it from the visible URL / history.
+const token = (() => {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get("t");
+  try {
+    if (fromHash) sessionStorage.setItem("setup-token", fromHash);
+    return fromHash ?? sessionStorage.getItem("setup-token") ?? "";
+  } catch {
+    return fromHash ?? "";
+  }
+})();
+history.replaceState(null, "", location.pathname);
 
 function status(id: string, msg: string, kind: "" | "ok" | "warn" | "error" = "") {
   const el = $(id);
@@ -173,6 +184,7 @@ async function signAll() {
     plan.push({ scope, capWei });
   }
   if (!plan.length) throw new Error("Choose at least one permission.");
+  showSummary(plan, expiresAt, chainNow);
   for (const p of plan) {
     status("s4-status", `Sign the "${p.scope}" permission in MetaMask…`);
     const delegation = await signScope(wallet, {
@@ -193,45 +205,63 @@ async function signAll() {
   await refreshRecords();
 }
 
+/** Plain-language rendering of exactly what each signature allows (MetaMask shows raw enforcer data). */
+function showSummary(plan: { scope: "positions" | "create"; capWei: bigint | null }[], expiresAt: number | null, now: number) {
+  const ul = $("sign-summary");
+  ul.replaceChildren();
+  for (const p of plan) {
+    const { summary } = buildScope(p.scope, "b2", { account, multiVault: cfg.multiVault, capWei: p.capWei, expiresAt, createFor: cfg.createFor, now });
+    const li = document.createElement("li");
+    const lines = [
+      `${p.scope === "positions" ? "Deposit / withdraw" : "Create"}: agent ${cfg.agent} may call ${summary.methods.map((m) => m.split("(")[0]).join(", ")} on the MultiVault ${cfg.multiVault}`,
+      summary.pinned ? `locked to: ${summary.pinned}` : "creator: your smart account",
+      `limit: ${p.capWei === null ? "NONE" : `${formatEther(p.capWei)} ${cfg.chain.symbol} in total`}`,
+      `expires: ${expiresAt === null ? "never" : new Date(expiresAt * 1000).toLocaleString()}`,
+    ];
+    li.textContent = lines.join(" · ");
+    ul.append(li);
+  }
+}
+
 async function grantBudget() {
-  const amount = trust("budget-amount");
-  if (amount === null) throw new Error("Enter the TRUST per period.");
+  const smartAmount = trust("budget-amount");
+  const gasAmount = trust("gas-amount");
+  if (smartAmount === null && gasAmount === null) throw new Error("Enter at least one amount per period.");
   const period = days("budget-days");
   const ends = days("budget-expiry");
   const chainNow = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
   const wc = createWalletClient({ account, transport: custom(eth) }).extend(erc7715ProviderActions());
-  let rules: string[] = [];
-  try {
-    const supported = await wc.getSupportedExecutionPermissions();
-    const info = supported["native-token-periodic"];
-    if (!info || !info.chainIds.includes(cfg.chain.chainId)) throw new Error("This MetaMask does not offer recurring budgets on this network. Use a one-time transfer instead.");
-    rules = info.ruleTypes;
-  } catch (e) {
-    if (String(errText(e)).includes("does not offer")) throw e;
-    // Older wallets may not implement the discovery call: try the request directly.
-  }
-  status("budget-status", "Review the budget in MetaMask…");
-  const [granted] = await wc.requestExecutionPermissions([
-    {
-      chainId: cfg.chain.chainId,
-      to: cfg.agent,
-      expiry: chainNow + ends * 86_400,
-      ...(rules.includes("payee") ? { payee: [smart, cfg.agent] } : {}),
-      ...(rules.includes("redeemer") ? { redeemer: [cfg.agent] } : {}),
-      permission: {
-        type: "native-token-periodic",
-        isAdjustmentAllowed: true,
-        data: {
-          periodAmount: amount,
-          periodDuration: period * 86_400,
-          startTime: chainNow,
-          justification: "Lets your Intuition agent top up your smart account and pay its own network fees.",
+  const supported = await wc.getSupportedExecutionPermissions().catch(() => null);
+  const info = supported?.["native-token-periodic"];
+  if (!info || !info.chainIds.includes(cfg.chain.chainId))
+    throw new Error("This MetaMask does not offer recurring budgets on this network. Use the one-time transfers below.");
+  if (!info.ruleTypes.includes("payee"))
+    throw new Error("This MetaMask can't restrict who a budget pays, so the page won't request one. Use the one-time transfers below.");
+  const granted: string[] = [];
+  for (const [purpose, amount, payee, why] of [
+    ["smart-account", smartAmount, smart, "Lets your Intuition agent top up your smart account (it can pay only that account)."],
+    ["gas", gasAmount, cfg.agent, "Lets your Intuition agent pay its own network fees (it can pay only the agent)."],
+  ] as const) {
+    if (amount === null) continue;
+    status("budget-status", `Review the ${purpose === "gas" ? "fee" : "smart account"} budget in MetaMask…`);
+    const [response] = await wc.requestExecutionPermissions([
+      {
+        chainId: cfg.chain.chainId,
+        to: cfg.agent,
+        expiry: chainNow + ends * 86_400,
+        payee: [payee],
+        ...(info.ruleTypes.includes("redeemer") ? { redeemer: [cfg.agent] } : {}),
+        permission: {
+          type: "native-token-periodic",
+          isAdjustmentAllowed: false,
+          data: { periodAmount: amount, periodDuration: period * 86_400, startTime: chainNow, justification: why },
         },
       },
-    },
-  ]);
-  await api("/api/budget", { account, response: granted });
-  status("budget-status", `Budget granted: up to ${formatEther(amount)} ${cfg.chain.symbol} every ${period} days${rules.includes("payee") ? ", paid only to your smart account or the agent" : ""}.`, "ok");
+    ]);
+    await api("/api/budget", { account, purpose, response });
+    granted.push(`${formatEther(amount)} ${cfg.chain.symbol} / ${period} days for ${purpose === "gas" ? "fees" : "the smart account"}`);
+  }
+  status("budget-status", `Budgets granted: ${granted.join("; ")}. Each can pay only its own address.`, "ok");
 }
 
 async function send(to: "smart" | "agent") {
@@ -239,13 +269,14 @@ async function send(to: "smart" | "agent") {
   if (amount === null) throw new Error("Enter an amount.");
   status("fund-status", "Confirm in MetaMask…");
   const hash = await wallet.sendTransaction({ to: to === "smart" ? smart : cfg.agent, value: amount });
-  await client.waitForTransactionReceipt({ hash });
+  const rc = await client.waitForTransactionReceipt({ hash });
+  if (rc.status !== "success") throw new Error(`transfer reverted: ${hash}`);
   status("fund-status", `Sent ${formatEther(amount)} ${cfg.chain.symbol} to the ${to === "smart" ? "smart account" : "agent"}.`, "ok");
 }
 
 async function refreshRecords() {
   if (!account) return;
-  const state = await api<{ delegations: DelegationRecord[]; budget: unknown }>(`/api/state?account=${account}`);
+  const state = await api<{ delegations: (DelegationRecord & { disabled: boolean })[] }>(`/api/state?account=${account}`);
   const ul = $("records");
   ul.replaceChildren();
   for (const r of state.delegations) {
@@ -253,7 +284,10 @@ async function refreshRecords() {
     const label = document.createElement("span");
     const cap = r.summary.capWei ? `cap ${formatEther(BigInt(r.summary.capWei))} ${cfg.chain.symbol}` : "no cap";
     const exp = r.summary.expiresAt ? `until ${new Date(r.summary.expiresAt * 1000).toLocaleDateString()}` : "no expiry";
-    label.textContent = `${r.scope === "positions" ? "Deposit / withdraw" : "Create"} — ${cap}, ${exp}`;
+    label.textContent = `${r.scope === "positions" ? "Deposit / withdraw" : "Create"} — ${cap}, ${exp}${r.disabled ? " — revoked" : ""}`;
+    li.append(label);
+    ul.append(li);
+    if (r.disabled) continue;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "secondary";
@@ -265,8 +299,7 @@ async function refreshRecords() {
         status("s6-status", `Revoked. Transaction ${tx}`, "ok");
       }),
     );
-    li.append(label, btn);
-    ul.append(li);
+    li.append(btn);
   }
   if (!state.delegations.length) {
     const li = document.createElement("li");

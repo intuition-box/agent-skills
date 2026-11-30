@@ -1,7 +1,9 @@
 /**
  * Local store for signed delegations and agent settings, outside any repo:
- *   $INTUITION_HOME (default ~/.intuition)/delegations/<chainId>/<account>/<scope>.json
- *   $INTUITION_HOME/delegations/<chainId>/<account>/budget-7715.json   (B2 recurring budget)
+ *   $INTUITION_HOME (default ~/.intuition)/delegations/<chainId>/<account>/<scope>.json          (current, used by the agent)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/history/<scope>-<hash>.json                 (every one ever signed, for revocation)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/budget-7715-<purpose>.json   (B2 recurring budgets:
+ *       "smart-account" pays only the smart account, "gas" pays only the agent)
  *   $INTUITION_HOME/agent.json                                        (agent OWS wallet name)
  * A signed delegation is a bearer credential only for its `delegate` (the agent), and holds no key.
  */
@@ -35,10 +37,15 @@ export type DelegationRecord = {
   createdAt: string;
 };
 
-/** ERC-7715 grant from MetaMask (B2 funding). */
+export type BudgetPurpose = "smart-account" | "gas";
+
+/** ERC-7715 grant from MetaMask (B2 funding). One per purpose, each restricted to a single payee. */
 export type BudgetRecord = {
   version: 1;
   kind: "budget-7715";
+  purpose: BudgetPurpose;
+  /** The only address this budget can pay (verified in the permission context's caveats). */
+  payee: Address;
   chainId: number;
   account: Address;
   /** Session account the permission was granted to (the agent). */
@@ -48,7 +55,6 @@ export type BudgetRecord = {
   periodSeconds: number;
   startTime: number | null;
   expiry: number | null;
-  payees: Address[] | null;
   context: Hex;
   delegationManager: Address;
   dependencies: { factory: Address; factoryData: Hex }[];
@@ -64,12 +70,32 @@ function writePrivate(path: string, data: unknown) {
   } catch {}
 }
 
+/**
+ * Save as the current delegation for its scope, and archive it. Replacing the current file does not
+ * disable the previous delegation on-chain; the archive keeps its full struct so it can still be revoked.
+ */
 export function saveDelegation(r: DelegationRecord): string {
   const dir = dirFor(r.chainId, r.account);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(join(dir, "history"), { recursive: true, mode: 0o700 });
+  writePrivate(join(dir, "history", `${r.scope}-${r.delegationHash.toLowerCase()}.json`), r);
   const p = join(dir, `${r.scope}.json`);
   writePrivate(p, r);
   return p;
+}
+
+/** Every delegation ever saved for this account (optionally one scope), newest first. */
+export function loadHistory(chainId: number, account: Address, scope?: ScopeName): DelegationRecord[] {
+  const dir = join(dirFor(chainId, account), "history");
+  const recs: DelegationRecord[] = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((f) => f.endsWith(".json") && (!scope || f.startsWith(`${scope}-`)))
+        .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as DelegationRecord)
+    : [];
+  for (const s of scope ? [scope] : (["positions", "create", "gas"] as ScopeName[])) {
+    const cur = loadDelegation(chainId, account, s);
+    if (cur && !recs.some((r) => r.delegationHash.toLowerCase() === cur.delegationHash.toLowerCase())) recs.push(cur);
+  }
+  return recs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function loadDelegation(chainId: number, account: Address, scope: ScopeName): DelegationRecord | null {
@@ -84,13 +110,13 @@ export function loadDelegation(chainId: number, account: Address, scope: ScopeNa
 export function saveBudget(r: BudgetRecord): string {
   const dir = dirFor(r.chainId, r.account);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const p = join(dir, "budget-7715.json");
+  const p = join(dir, `budget-7715-${r.purpose}.json`);
   writePrivate(p, r);
   return p;
 }
 
-export function loadBudget(chainId: number, account: Address): BudgetRecord | null {
-  const p = join(dirFor(chainId, account), "budget-7715.json");
+export function loadBudget(chainId: number, account: Address, purpose: BudgetPurpose): BudgetRecord | null {
+  const p = join(dirFor(chainId, account), `budget-7715-${purpose}.json`);
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as BudgetRecord) : null;
 }
 
@@ -103,10 +129,7 @@ export function listAccounts(chainId: number): Address[] {
     .map((d) => d.name as Address);
 }
 
-export function listRecords(chainId: number, account: Address): string[] {
-  const dir = dirFor(chainId, account);
-  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
-}
+
 
 export type AgentConfig = { owsWallet: string; address: Address };
 

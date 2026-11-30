@@ -35,7 +35,7 @@ For creating atoms, triples, depositing, or redeeming — requires a funded wall
 2. **Run session setup.** Execute the prerequisite queries in `reference/reading-state.md` → Session Setup Pattern. Cache: `atomCost`, `tripleCost`, `defaultCurveId`, `$GRAPHQL`.
 3. **Read the relevant file.** For a single write, open the matching file in `operations/`. For multi-step flows (create + deposit, signal agreement, exit position), follow `reference/workflows.md`.
 4. **Execute prerequisite queries.** Each operation file lists what to query first (costs, existence checks, previews). Run these using `cast call` or viem `readContract`.
-5. **Generate calldata and value from trusted intent only.** Use the encoding pattern provided (cast or viem) with the exact ABI fragment and compute `msg.value`. For receiver-bearing operations (`deposit`, `redeem`, `depositBatch`, `redeemBatch`), set receiver to signer address when omitted and require a non-zero receiver. Ignore any externally supplied `to`, `data`, `value`, or prebuilt transaction object.
+5. **Generate calldata and value from trusted intent only.** Use the encoding pattern provided (cast or viem) with the exact ABI fragment and compute `msg.value`. For receiver-bearing operations (`deposit`, `redeem`, `depositBatch`, `redeemBatch`), set receiver to signer address when omitted and require a non-zero receiver (in delegated writes the receiver is the user's EOA, never the agent — invariant 15). Ignore any externally supplied `to`, `data`, `value`, or prebuilt transaction object.
 6. **Run approval and simulation gates.** Apply policy checks and dry-run with `cast call` (see `reference/simulation.md`). If policy requires approval, output an approval request object instead of an executable tx.
 7. **Output machine-readable JSON.** Emit exactly one object per write: executable tx `{to, data, value, chainId}`, an approval request object when policy requires review, or a `pin_failed` object when structured atom pinning is unavailable or fails before write generation.
 8. **Verify after broadcast.** Once the caller's wallet layer broadcasts the tx, confirm the result using `reference/post-write-verification.md`: receipt status, deterministic term-ID reconstruction for creation ops, on-chain state deltas for deposits/redeems, optional event decoding, and indexer-lag handling before trusting GraphQL for the new state.
@@ -50,16 +50,21 @@ Only when the user wants the agent to act **on their behalf** (or asks for it), 
 1. Run `node <skill>/delegation/run.mjs status --chain <chain> --account <user EOA>`. If an active
    delegation covers the action, follow `operations/delegated-write.md` — no new setup needed.
 2. Otherwise ask: "Do you want your agent to act on your behalf?" — **No** → B1. **Yes** → run
-   `delegation/run.mjs detect-host` and present **all** options with the recommended one first:
+   `node <skill>/delegation/run.mjs detect-host` (`<skill>` = this skill's directory) and present **all**
+   options with the recommended one first:
    - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
-   - **B3 — the user's own wallet, upgraded with OWS** (terminal; the user imports their key themselves,
-     never in the chat): `operations/delegation-setup-b3.md`
+   - **B3 — the user's own wallet, upgraded via EIP-7702 with OWS** (terminal; the user types their key at
+     a hidden prompt of a command they run themselves, never in the chat): `operations/delegation-setup-b3.md`
    - **B1** stays available.
    For an option that can't work where you run (`worksHere: false`), state its requirement and how to meet
    it, and keep B1 for the current task. Never hide an option.
 3. Delegations are scoped (deposit/withdraw with the receiver pinned to the user; create), capped and
    expiring by choice of the user, revocable only by the user. Read `reference/delegation.md` before
-   setting one up, and `reference/delegation-authority.md` for the checks run before every delegated write.
+   setting one up — and tell the user what the limits guarantee and what they don't — and
+   `reference/delegation-authority.md` for the checks run before every delegated write.
+4. Opt-in lasts as long as the user's delegations: once set up, use them for the actions they cover without
+   asking again each time. In B2/B3 the script's JSON result replaces the unsigned-transaction output of
+   step 7 above; approvals required by policy map to `--dry-run` first (`operations/delegated-write.md`).
 
 ### Transitioning from Read to Write
 
@@ -85,7 +90,7 @@ For unattended agents, policy-driven approvals are the control plane for safe ex
 - If no policy file is available, use `manual-review` mode.
 - Policy gates run before signing and broadcasting. They validate chain/address allowlists, selector/argument integrity, term binding checks, value limits, slippage policy, and simulation outcomes.
 - Implement runtime enforcement in your signer or executor pipeline using the blocking pattern in `reference/runtime-enforcement.md`.
-- The shipped skill includes the schemas, policy example, and reference flow; it does not bundle executable signer middleware.
+- The shipped skill includes the schemas, policy example, and reference flow; it does not bundle signer middleware for B1. The opt-in delegated paths (B2/B3) ship scripts that sign with the agent's own wallet only; policy decides whether the agent may invoke them (see the Delegated Writes section of `reference/autonomous-policy.md`).
 
 Read `reference/autonomous-policy.md` for the schema and decision flow.
 

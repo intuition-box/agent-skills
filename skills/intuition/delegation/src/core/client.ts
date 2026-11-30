@@ -64,8 +64,10 @@ export async function supportsCreateFor(client: PublicClient, net: Network): Pro
     });
     return true;
   } catch (e: any) {
-    const data: string = findRevertData(e) ?? "";
-    return data.toLowerCase().startsWith("0x508e81aa");
+    const data = findRevertData(e);
+    if (data?.toLowerCase().startsWith("0x508e81aa")) return true; // MultiVault_CreatorNotApproved: function exists
+    if (data === "0x" || /execution reverted/i.test(String(e?.shortMessage ?? e?.message ?? ""))) return false; // no such function
+    throw new Error(`could not probe createAtomsFor on ${net.name}: ${errorMessage(e)}`); // network error: don't guess
   }
 }
 

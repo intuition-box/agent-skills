@@ -1,26 +1,28 @@
-# Delegation setup — B3 (the user's own EOA, via OWS)
+# Delegation setup — B3 (the user's own EOA)
 
 For users comfortable with a terminal. The user's EOA is upgraded in place with EIP-7702 to MetaMask's
 `EIP7702StatelessDeleGator`, then signs scoped delegations to the agent. The agent then acts **as the
 user's EOA**: deposits, withdrawals and creations are the user's own.
 
-The user's private key is imported into OWS **by the user, in their own terminal**, used for this setup
-only, then deleted. It never appears in the conversation. See `reference/delegation.md` for scopes, the
-security model and addresses.
+The user runs one command in their own terminal. It asks for the limits, then for the private key at a
+hidden prompt; the key is imported into a throwaway OWS vault in a fresh temp directory, used to sign, and
+deleted when the command ends, even on error. It never reaches the agent's wallet vault, the environment,
+the chat, or any file that outlives the run. See `reference/delegation.md` for scopes, guarantees and
+residual risks, and addresses.
 
 **Requires:** the agent runs on the user's own computer (`detect-host` not `remote`), Node ≥ 20.6, network
 access to npm and the Intuition RPC.
 
-## Step 0: OWS
+## Step 0: tools
 
 ```bash
 node <skill>/delegation/run.mjs ensure-ows
 ```
 
-- `status: ok` → continue.
-- `missing` / `outdated` → tell the user what will be installed (`npm install -g @open-wallet-standard/core@1.4.5`,
-  from https://openwallet.sh/#quickstart), then run `ensure-ows --install`, or let the user run the command.
-- `install_failed` → stop, explain, and continue with B1 for the current task.
+The scripts bundle the OWS SDK, so this is optional. If the user wants the `ows` CLI to inspect or manage
+wallets: on `missing` / `outdated`, tell them what will be installed
+(`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`, see https://openwallet.sh/#quickstart),
+then run `ensure-ows --install` or let them run the command.
 
 ## Step 1: the agent wallet
 
@@ -32,41 +34,42 @@ Creates (or reuses) the OWS wallet `intuition-agent`. It is the delegate of ever
 If its balance on the session chain is 0, ask the user to send it a little TRUST (≈ 0.1); it also pays
 for the one-time 7702 upgrade.
 
-## Step 2: the user signs (in their own terminal)
+## Step 2: explain, then the user signs (in their own terminal)
 
-Give the user these three commands, with `<chain>` the session network. Say clearly: paste the key only
-at OWS's hidden prompt, never in the chat.
+Before giving the command, tell the user in plain words what they're granting and what stays at risk
+(`reference/delegation.md` → "What the limits guarantee — and what they don't"), and suggest a cap equal to
+what they're willing to let the agent manage.
+
+Then give them this one command, with `<chain>` the session network. Say: run it in a terminal on this
+computer; paste your key only at its hidden prompt, never in the chat.
 
 ```bash
-ows wallet import --name sign-me --private-key
-node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet sign-me
-ows wallet delete --wallet sign-me --confirm
+node <skill>/delegation/run.mjs sign-eoa --chain <chain>
 ```
 
-`sign-eoa` is interactive. It explains each permission, then asks for:
+It asks, in order:
 
 | Prompt | Default | Meaning |
 |---|---|---|
-| Max total TRUST to deposit | `none` | cumulative cap on `positions` |
-| Max total TRUST to spend creating | `none` | cumulative cap on `create` |
-| Expiry, days | `30` | `none` = only revocation stops it |
+| Max total TRUST to deposit | **none — must answer** | cumulative cap on `positions`; `unlimited` needs a confirmation |
+| Max total TRUST to spend creating | **none — must answer** | cumulative cap on `create`; `unlimited` needs a confirmation |
+| Expiry, days | `30` | `none` = only revocation stops it; applies to every scope incl. gas |
 | Recurring gas refill | proposed: 1 TRUST / 7 days | lets the agent top up its own gas, paid only to itself |
+| Private key | hidden | imported into a temporary vault, deleted at the end |
 
-Recommend setting caps equal to the budget the user has in mind. Then it shows a summary and asks for
-confirmation, upgrades the EOA if needed (the agent pays this transaction), signs, verifies each
-delegation against the chain (struct hash, ECDSA signer, ERC-1271), and saves them.
+Then it shows the account and a summary, asks for confirmation, upgrades the EOA if needed (the agent pays
+this transaction), signs, verifies each delegation against the chain (struct hash, ECDSA signer,
+ERC-1271), saves them, and — if earlier delegations for the same scopes are still valid — offers to
+revoke them in the same run (the account pays a tiny fee).
 
-Non-interactive form (when the user wants to pass everything as flags):
+`--scopes positions,create,gas` limits what is signed; `--no-gas` skips the refill. Limits can also be
+passed as flags (`--cap-positions 50 --cap-create 5 --expiry-days 30 --gas-amount 1 --gas-days 7`); the
+key prompt still needs a terminal. (`--wallet <ows wallet> --yes` uses an existing OWS wallet instead of
+the prompt; meant for tests and advanced users.)
 
-```bash
-node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet sign-me \
-  --cap-positions 50 --cap-create 5 --expiry-days 30 --gas-amount 1 --gas-days 7 --yes
-```
-
-`--scopes positions,create` limits what is signed; `--no-gas` skips the refill.
-
-Refusals: an EOA already delegating (7702) to another contract (`account_delegated_elsewhere`), a contract
-account (`not_an_eoa` → use B2), the agent without gas (`agent_no_gas`).
+Refusals: no terminal (`needs_terminal`), an EOA already delegating (7702) to another contract
+(`account_delegated_elsewhere`), a contract account (`not_an_eoa` → use B2), the agent without gas
+(`agent_no_gas`).
 
 ## Step 3: confirm
 
@@ -74,11 +77,10 @@ account (`not_an_eoa` → use B2), the agent without gas (`agent_no_gas`).
 node <skill>/delegation/run.mjs status --chain <chain>
 ```
 
-Check that the account shows `delegatorKind: "7702-delegator"` and the signed scopes as `active`, and
-that `ows wallet list` no longer contains `sign-me`. Then continue with `operations/delegated-write.md`.
+Check `delegatorKind: "7702-delegator"`, the signed scopes `active`, and `olderStillValid: 0`. Then continue
+with `operations/delegated-write.md`.
 
 ## Renewing or changing limits
 
-Run Step 2 again with new values. The new delegation replaces the stored one for that scope. **The old one
-stays valid on-chain until it expires or is revoked**: revoke it first if the user is lowering limits
-(`operations/revoke-delegation.md`).
+Run Step 2 again with new values. The new delegation becomes the one the agent uses; the old one stays
+valid on-chain until revoked or expired, so accept the offer to revoke it — always when lowering limits.

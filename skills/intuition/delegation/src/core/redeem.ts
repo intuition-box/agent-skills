@@ -41,7 +41,11 @@ export async function sendRedeem(client: PublicClient, net: Network, ctx: Hex, c
   return { hash, status: receipt.status, gasUsed: receipt.gasUsed, receipt };
 }
 
-/** Run a call under a stored delegation: gate, simulate, optionally send. Returns the JSON result. */
+/**
+ * Run a call under a stored delegation: gate, simulate, optionally send. Returns the JSON result.
+ * Callers that may need a gas refill must call `ensureAgentGas` BEFORE their own balance checks and
+ * this simulation, so the refill can't invalidate them.
+ */
 export async function runDelegated(
   client: PublicClient,
   net: Network,
@@ -65,7 +69,6 @@ export async function runDelegated(
   };
   if (sim) fail("simulation_failed", sim, base);
   if (opts.dryRun) return { status: "simulated", ...base };
-  await ensureAgentGas(client, net, rec.account, agent, call);
   const r = await sendRedeem(client, net, rec.permissionContext, call);
   if (r.status !== "success") fail("reverted", `transaction reverted: ${r.hash}`, { tx: r.hash, ...base });
   return { status: "success", tx: r.hash, explorer: `${net.explorer}/tx/${r.hash}`, gasUsed: r.gasUsed.toString(), ...base, receipt: r.receipt };
@@ -73,36 +76,67 @@ export async function runDelegated(
 
 /**
  * If the agent is low on gas, pull a refill: B3 `gas` delegation (periodic, recipient pinned to the agent)
- * or the B2 ERC-7715 budget. Silent no-op if neither exists or the agent has enough.
+ * or the B2 ERC-7715 gas budget. Call it before balance checks and simulations of the next action.
+ * Refills min(0.2 TRUST, what the period still allows). A refill is itself a transaction the agent pays
+ * for, so at (near) zero balance it can't self-refill: that is `agent_no_gas`, the user must send TRUST.
  */
-export async function ensureAgentGas(client: PublicClient, net: Network, account: Address, agent: Address, _next?: Call) {
+export async function ensureAgentGas(client: PublicClient, net: Network, account: Address, agent: Address, opts: { dryRun: boolean }) {
   const bal = await client.getBalance({ address: agent });
   const min = parseEther(DEFAULTS.minAgentGas);
-  if (bal >= min) return;
-  const refill = parseEther(DEFAULTS.minAgentGas) * 4n;
+  if (bal >= min) return { refilled: false };
+  const oneTx = (await client.getGasPrice()) * 400_000n;
+  if (bal < oneTx) fail("agent_no_gas", `the agent ${agent} has ${fmt(bal)} TRUST — not enough to pay even the refill; ask the user to send it a little TRUST (≈0.1)`);
+  if (opts.dryRun) return { refilled: false };
+
+  const sources: { label: string; ctx: Hex; available: () => Promise<bigint | null> }[] = [];
   const gasRec = loadDelegation(net.chainId, account, "gas");
-  if (gasRec) {
-    const call = { target: agent, value: refill, data: "0x" as Hex };
-    const sim = await simulateRedeem(client, agent, gasRec.permissionContext, call);
-    if (!sim) {
-      log(`agent gas ${fmt(bal)} < ${DEFAULTS.minAgentGas}: refilling ${fmt(refill)} from the gas delegation`);
-      await sendRedeem(client, net, gasRec.permissionContext, call);
-      return;
+  if (gasRec) sources.push({ label: "the gas delegation", ctx: gasRec.permissionContext, available: () => periodAvailable(client, gasRec.delegationHash, gasRec.delegation.caveats) });
+  const budget = loadBudget(net.chainId, account, "gas");
+  if (budget) sources.push({ label: "the 7715 gas budget", ctx: budget.context, available: async () => null });
+
+  const target = parseEther(DEFAULTS.minAgentGas) * 4n;
+  for (const src of sources) {
+    const avail = await src.available();
+    const amount = avail === null ? target : avail < target ? avail : target;
+    if (amount === 0n) continue;
+    const call = { target: agent, value: amount, data: "0x" as Hex };
+    const sim = await simulateRedeem(client, agent, src.ctx, call);
+    if (sim) {
+      log(`gas refill from ${src.label} not possible now: ${sim}`);
+      continue;
     }
-    log(`gas refill not possible now: ${sim}`);
+    log(`agent gas ${fmt(bal)} < ${DEFAULTS.minAgentGas}: refilling ${fmt(amount)} from ${src.label}`);
+    const r = await sendRedeem(client, net, src.ctx, call);
+    if (r.status === "success") return { refilled: true, amount: fmt(amount), tx: r.hash };
+    log(`gas refill transaction reverted: ${r.hash}`);
   }
-  const budget = loadBudget(net.chainId, account);
-  if (budget) {
-    const call = { target: agent, value: refill, data: "0x" as Hex };
-    const sim = await simulateRedeem(client, agent, budget.context, call);
-    if (!sim) {
-      log(`agent gas ${fmt(bal)} < ${DEFAULTS.minAgentGas}: refilling ${fmt(refill)} from the 7715 budget`);
-      await sendRedeem(client, net, budget.context, call);
-      return;
-    }
-    log(`7715 refill not possible now: ${sim}`);
+  log(`agent gas is low (${fmt(bal)} TRUST) and no refill is available — ask the user to top it up`);
+  return { refilled: false };
+}
+
+/** Remaining allowance this period on a NativeTokenPeriodTransferEnforcer caveat (null if none). */
+async function periodAvailable(client: PublicClient, hash: Hex, caveats: { enforcer: string; terms: string }[]): Promise<bigint | null> {
+  const c = caveats.find((x) => x.enforcer.toLowerCase() === FRAMEWORK.enforcers.nativeTokenPeriodTransfer.toLowerCase());
+  if (!c) return null;
+  try {
+    const [available] = (await client.readContract({
+      address: FRAMEWORK.enforcers.nativeTokenPeriodTransfer,
+      abi: [
+        {
+          type: "function",
+          name: "getAvailableAmount",
+          stateMutability: "view",
+          inputs: [{ type: "bytes32" }, { type: "address" }, { type: "bytes" }],
+          outputs: [{ type: "uint256" }, { type: "bool" }, { type: "uint256" }],
+        },
+      ],
+      functionName: "getAvailableAmount",
+      args: [hash, FRAMEWORK.delegationManager, c.terms as Hex],
+    })) as readonly [bigint, boolean, bigint];
+    return available;
+  } catch {
+    return null;
   }
-  if (bal === 0n) fail("agent_no_gas", `the agent ${agent} has no TRUST for gas — send it a little TRUST or set up a gas refill`);
 }
 
 export { MODE_SINGLE_DEFAULT, encodeExecution };

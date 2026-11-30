@@ -19,13 +19,17 @@ export function isolatedEnv(extra: Record<string, string> = {}) {
     OWS_VAULT_PATH: join(base, "ows"),
     INTUITION_HOME: join(base, "home"),
     INTUITION_AGENT_WALLET: "e2e-agent",
+    INTUITION_DELEGATION_DEV: "1",
     ...extra,
   } as Record<string, string>;
 }
 
 export type Result = { status: string; code?: string; reason?: string; [k: string]: any };
 
+const NO_CHAIN = new Set(["detect-host", "ensure-ows", "provision-agent"]);
+
 export function run(env: Record<string, string>, cmd: string, ...args: string[]): Result {
+  if (!NO_CHAIN.has(cmd) && env.INTUITION_CHAIN && !args.includes("--chain")) args = [...args, "--chain", env.INTUITION_CHAIN];
   const r = spawnSync(process.execPath, [join(ROOT, "run.mjs"), cmd, ...args], { env, encoding: "utf8" });
   const lines = (r.stdout || "").trim().split("\n").filter(Boolean);
   const last = lines[lines.length - 1];

@@ -3,6 +3,9 @@ import { parseEther, formatEther, isAddress, getAddress, type Address } from "vi
 
 export type Args = { pos: string[]; flags: Record<string, string | true> };
 
+/** Flags that never take a value, so `--yes foo` can't swallow the next token. */
+const BOOLEAN_FLAGS = new Set(["dry-run", "all", "yes", "no-gas", "no-open", "install", "reset", "revoke-previous"]);
+
 export function parseArgs(argv = process.argv.slice(2)): Args {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
@@ -16,7 +19,7 @@ export function parseArgs(argv = process.argv.slice(2)): Args {
       }
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
+      if (!BOOLEAN_FLAGS.has(k) && next !== undefined && !next.startsWith("--")) {
         flags[k] = next;
         i++;
       } else flags[k] = true;
@@ -29,7 +32,7 @@ export function parseArgs(argv = process.argv.slice(2)): Args {
 export function multiFlag(name: string, argv = process.argv.slice(2)): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === `--${name}` && argv[i + 1] !== undefined) out.push(argv[++i]!);
+    if (argv[i] === `--${name}` && argv[i + 1] !== undefined && !argv[i + 1]!.startsWith("--")) out.push(argv[++i]!);
     else if (argv[i]!.startsWith(`--${name}=`)) out.push(argv[i]!.slice(name.length + 3));
   }
   return out;
@@ -84,6 +87,24 @@ export function parseTrust(v: string, label: string): bigint {
 
 export const fmt = (wei: bigint) => formatEther(wei);
 
+/** Non-negative integer flag (wei amounts, curve ids). */
+export function uintFlag(a: Args, k: string): bigint | undefined {
+  const v = str(a, k);
+  if (v === undefined) return undefined;
+  if (!/^\d+$/.test(v)) fail("bad_argument", `--${k} must be a non-negative integer, got "${v}"`);
+  return BigInt(v);
+}
+
+/**
+ * Writes must name the network explicitly: an agent in a testnet session that forgets the flag must not
+ * act on mainnet. Read-only commands default to mainnet.
+ */
+export function chainFlag(a: Args, write: boolean): string | undefined {
+  const v = str(a, "chain");
+  if (write && !v) fail("missing_argument", "--chain mainnet|testnet is required for this command (use the network the user chose for the session)");
+  return v;
+}
+
 export const isTty = () => Boolean(process.stdin.isTTY && process.stderr.isTTY);
 
 /** Ask on the terminal (stderr). Only used when a human runs the script (B3 setup). */
@@ -95,6 +116,42 @@ export async function ask(question: string, fallback?: string): Promise<string> 
   } finally {
     rl.close();
   }
+}
+
+/**
+ * Read a secret from the terminal without echoing it. TTY only — refuses when stdin is a pipe, so an
+ * agent cannot feed a key in. The value is never logged.
+ */
+export async function askSecret(question: string): Promise<string> {
+  if (!process.stdin.isTTY) fail("needs_terminal", "this step reads your private key from a terminal prompt — run it yourself in a terminal");
+  process.stderr.write(question + " ");
+  const stdin = process.stdin;
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+  return await new Promise<string>((resolve, reject) => {
+    let value = "";
+    const onData = (ch: string) => {
+      for (const c of ch) {
+        if (c === "\r" || c === "\n" || c === "\u0004") {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off("data", onData);
+          process.stderr.write("\n");
+          return resolve(value.trim());
+        }
+        if (c === "\u0003") {
+          stdin.setRawMode(false);
+          stdin.off("data", onData);
+          process.stderr.write("\n");
+          return reject(new CliError("cancelled", "cancelled"));
+        }
+        if (c === "\u007f" || c === "\b") value = value.slice(0, -1);
+        else value += c;
+      }
+    };
+    stdin.on("data", onData);
+  });
 }
 
 export async function confirm(question: string): Promise<boolean> {

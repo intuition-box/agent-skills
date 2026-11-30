@@ -85,7 +85,7 @@ const createFor = await supportsCreateFor(client, net);
 console.log(`  owner ${owner.address}\n  agent ${agent}\n  createFor supported: ${createFor}`);
 
 // start the setup server -------------------------------------------------------------------------
-const server = spawn(process.execPath, [join(ROOT, "run.mjs"), "setup-server", "--no-open", "--port", "0"], { env });
+const server = spawn(process.execPath, [join(ROOT, "run.mjs"), "setup-server", "--chain", CHAIN, "--no-open", "--port", "0"], { env });
 const serverExit = new Promise<string>((resolve) => {
   const lines: string[] = [];
   createInterface({ input: server.stdout }).on("line", (l) => lines.push(l));
@@ -146,7 +146,11 @@ await client.waitForTransactionReceipt({ hash: await owner.sendTransaction({ to:
 // agent actions ------------------------------------------------------------------------------------
 const label = `intuition-skill-b2-e2e-${Date.now()}`;
 const atom = run(env, "create-atoms", "--account", owner.address, "--atom", label);
-check(`create-atoms succeeds (creator = ${createFor ? "owner EOA" : "smart account"})`, atom.status === "success" && atom.creator === (createFor ? owner.address : sa), atom);
+check(`create-atoms succeeds (creator = ${createFor ? "owner EOA" : "smart account"})`, atom.status === "success" && atom.creator === (createFor ? owner.address : sa) && atom.created === true, atom);
+if (!createFor) {
+  const extra = run(env, "create-atoms", "--account", owner.address, "--atom", label + "-extra", "--deposit", "0.1", "--dry-run");
+  check("B2 without createFor refuses an extra deposit at creation (it would credit the smart account)", extra.status === "error" && extra.code === "deposit_would_go_to_smart_account", extra);
+}
 const termId = atom.termIds?.[0] as Hex;
 const d1 = run(env, "deposit", "--account", owner.address, "--term", termId, "--assets", "1");
 check("deposit from the smart account succeeds", d1.status === "success", d1);
@@ -178,33 +182,43 @@ if (createFor) {
   const auth = await wc.signAuthorization({ contractAddress: FRAMEWORK.eip7702StatelessDeleGatorImpl, executor: "self" });
   await wc.sendTransaction({ authorizationList: [auth], to: owner.address, data: "0x" } as any);
   const now = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
-  const d: Delegation = {
-    delegate: agent,
-    delegator: owner.address,
-    authority: FRAMEWORK.rootAuthority,
-    caveats: [caveat.allowedTargets([sa, agent]), caveat.exactCalldata("0x"), caveat.periodicNative(parseEther("2"), 7 * 86400, now), caveat.expiresAt(now + 90 * 86400)],
-    salt: randomSalt(),
-    signature: "0x",
+  const grant = async (payees: Address[], amount: string) => {
+    const d: Delegation = {
+      delegate: agent,
+      delegator: owner.address,
+      authority: FRAMEWORK.rootAuthority,
+      caveats: [caveat.allowedTargets(payees), caveat.exactCalldata("0x"), caveat.periodicNative(parseEther(amount), 7 * 86400, now), caveat.expiresAt(now + 90 * 86400)],
+      salt: randomSalt(),
+      signature: "0x",
+    };
+    d.signature = await owner.signTypedDataJson(delegationTypedDataJson(d, net.chainId));
+    return {
+      chainId: `0x${net.chainId.toString(16)}`,
+      to: agent,
+      permission: { type: "native-token-periodic", isAdjustmentAllowed: false, data: { periodAmount: parseEther(amount).toString(), periodDuration: 7 * 86400, startTime: now } },
+      rules: [{ type: "payee", data: { addresses: payees } }, { type: "expiry", data: { timestamp: now + 90 * 86400 } }],
+      context: permissionContext([d]),
+      dependencies: [],
+      delegationManager: FRAMEWORK.delegationManager,
+    };
   };
-  d.signature = await owner.signTypedDataJson(delegationTypedDataJson(d, net.chainId));
-  const response = {
-    chainId: `0x${net.chainId.toString(16)}`,
-    to: agent,
-    permission: { type: "native-token-periodic", isAdjustmentAllowed: true, data: { periodAmount: parseEther("2").toString(), periodDuration: 7 * 86400, startTime: now } },
-    rules: [{ type: "payee", data: { addresses: [sa, agent] } }, { type: "expiry", data: { timestamp: now + 90 * 86400 } }],
-    context: permissionContext([d]),
-    dependencies: [],
-    delegationManager: FRAMEWORK.delegationManager,
-  };
-  const b = await api("/api/budget", { account: owner.address, response });
-  check("server stores the 7715 budget", b.status === 200 && b.json.saved === "budget-7715", b.json);
-  const badBudget = await api("/api/budget", { account: owner.address, response: { ...response, to: owner.address } });
-  check("server refuses a budget not granted to the agent", badBudget.status === 400, badBudget.json);
+  const b1 = await api("/api/budget", { account: owner.address, purpose: "smart-account", response: await grant([sa], "2") });
+  check("server stores the smart-account budget (payee locked to the smart account)", b1.status === 200 && b1.json.saved === "budget-7715-smart-account", b1.json);
+  const b2 = await api("/api/budget", { account: owner.address, purpose: "gas", response: await grant([agent], "0.5") });
+  check("server stores the gas budget (payee locked to the agent)", b2.status === 200 && b2.json.saved === "budget-7715-gas", b2.json);
+  const wide = await api("/api/budget", { account: owner.address, purpose: "smart-account", response: await grant([sa, agent], "2") });
+  check("server refuses a budget that can pay more than one address", wide.status === 400 && /restricted/.test(wide.json.error), wide.json);
+  const wrongPayee = await api("/api/budget", { account: owner.address, purpose: "gas", response: await grant([sa], "2") });
+  check("server refuses a gas budget that pays someone else", wrongPayee.status === 400, wrongPayee.json);
+  const notAgent = await api("/api/budget", { account: owner.address, purpose: "gas", response: { ...(await grant([agent], "1")), to: owner.address } });
+  check("server refuses a budget not granted to the agent", notAgent.status === 400, notAgent.json);
+  const badDep = await api("/api/budget", { account: owner.address, purpose: "gas", response: { ...(await grant([agent], "1")), dependencies: [{ factory: agent, factoryData: "0x1234" }] } });
+  check("server refuses unknown deployment dependencies", badDep.status === 400 && /dependency/.test(badDep.json.error), badDep.json);
 }
 const saBefore = await client.getBalance({ address: sa });
 const fund1 = run(env, "fund", "--account", owner.address, "--to", "smart-account", "--amount", "1");
 check("fund --to smart-account pulls from the 7715 budget", fund1.status === "success" && (await client.getBalance({ address: sa })) === saBefore + parseEther("1"), fund1);
-const fundOver = run(env, "fund", "--account", owner.address, "--to", "agent", "--amount", "1.5", "--dry-run");
+const fundOver = run(env, "fund", "--account", owner.address, "--to", "smart-account", "--amount", "1.5", "--dry-run");
 check("budget refuses more than the period allowance", fundOver.status === "error" && /transfer-amount-exceeded/.test(fundOver.reason ?? ""), fundOver);
 if (!LIVE) {
   // auto gas refill: drain the agent below the threshold, then act (fork only: needs setBalance)
@@ -223,7 +237,7 @@ await revokeDelegation(client, owner, sa, posRec.delegation, net.chainId);
 const afterRevoke = run(env, "deposit", "--account", owner.address, "--term", termId, "--assets", "0.1", "--dry-run");
 check("revoked (via UserOp) delegation is refused", afterRevoke.status === "error" && afterRevoke.code === "authority_revoked", afterRevoke);
 const st = run(env, "status");
-check("status shows positions revoked, create active, budget present", st.accounts?.[0]?.delegations?.positions?.state === "revoked" && st.accounts?.[0]?.delegations?.create?.state === "active" && st.accounts?.[0]?.budget7715 !== null, st.accounts?.[0]);
+check("status shows positions revoked, create active, both budgets present", st.accounts?.[0]?.delegations?.positions?.state === "revoked" && st.accounts?.[0]?.delegations?.create?.state === "active" && Object.keys(st.accounts?.[0]?.budgets7715 ?? {}).length === 2, st.accounts?.[0]);
 await removeApproval(client, owner, net.multiVault, sa);
 if (createFor) {
   const c2 = run(env, "create-atoms", "--account", owner.address, "--atom", label + "-after", "--dry-run");
@@ -232,14 +246,21 @@ if (createFor) {
 const saBal = await client.getBalance({ address: sa });
 await withdrawFromSmartAccount(client, owner, sa, null, net.chainId);
 const saLeft = await client.getBalance({ address: sa });
-check("owner withdraws the smart account's TRUST (fee reserve aside)", saLeft < saBal / 10n, { saBal, saLeft });
+check("owner withdraws all of the smart account's TRUST (fee paid from the EntryPoint deposit)", saBal > 0n && saLeft === 0n, { saBal, saLeft });
+let failedOpCaught = false;
+try {
+  await withdrawFromSmartAccount(client, owner, sa, 1n, net.chainId); // nothing left: inner call must fail
+} catch (e: any) {
+  failedOpCaught = /holds no TRUST|only holds/.test(String(e?.message));
+}
+check("withdrawing more than the balance is refused before signing", failedOpCaught);
 
 const rv = run(env, "revoke", "--account", owner.address);
 check("revoke CLI points B2 users to the page", rv.status === "action_required" && rv.path === "b2", rv);
 
 await api("/api/done", {});
 const last = JSON.parse(await serverExit);
-check("setup-server exits with the list of saved files", last.status === "ok" && last.saved?.length === 3, last);
+check("setup-server exits with the list of saved files", last.status === "ok" && last.saved?.length === 4, last);
 
 // live: return leftovers to the funder
 {

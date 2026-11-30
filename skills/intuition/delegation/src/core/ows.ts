@@ -15,8 +15,8 @@ import { loadAgentConfig } from "./store.js";
 export const vaultPath = () => process.env.OWS_VAULT_PATH || undefined;
 export const DEFAULT_AGENT_WALLET = "intuition-agent";
 
-export function evmAddress(walletName: string): Address {
-  const w = ows.getWallet(walletName, vaultPath());
+export function evmAddress(walletName: string, vault: string | undefined = vaultPath()): Address {
+  const w = ows.getWallet(walletName, vault);
   const evm = w.accounts.find((a: any) => String(a.chainId).startsWith("eip155:"));
   if (!evm) throw new Error(`OWS wallet "${walletName}" has no EVM account`);
   return evm.address as Address;
@@ -57,19 +57,51 @@ export function agentWalletClient(net: Network): { client: WalletClient; address
   };
 }
 
-/** Viem wallet client for a user wallet imported in OWS (B3 setup/revoke only). */
-export function userWalletClient(net: Network, walletName: string) {
-  const account = owsToViemAccount(walletName, { chain: net.caip2, passphrase: process.env.OWS_PASSPHRASE, vaultPath: vaultPath() });
+/**
+ * A user wallet for B3 setup / revoke. Two ways in:
+ *  - default: the script asks for the private key at a hidden terminal prompt and imports it into a
+ *    throwaway OWS vault in a fresh temp directory, which is deleted when the script ends (even on error).
+ *    The key never touches the agent's vault, the environment, the chat, or disk outside that directory.
+ *  - `--wallet <name>`: an existing OWS wallet (advanced users, tests).
+ */
+export type UserWallet = { name: string; vault: string | undefined; address: Address; ephemeral: boolean };
+
+export async function withUserWallet<T>(walletFlag: string | undefined, fn: (w: UserWallet) => Promise<T>): Promise<T> {
+  if (walletFlag) return fn({ name: walletFlag, vault: vaultPath(), address: evmAddress(walletFlag), ephemeral: false });
+  const { askSecret } = await import("./cli.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const vault = mkdtempSync(join(tmpdir(), "intuition-signing-"));
+  try {
+    let key = await askSecret("Paste your private key (hidden, not stored):");
+    key = key.replace(/^0x/i, "");
+    if (!/^[0-9a-fA-F]{64}$/.test(key)) {
+      const { fail } = await import("./cli.js");
+      fail("bad_key", "that is not a 32-byte hex private key");
+    }
+    const name = `signing-${Date.now()}`;
+    ows.importWalletPrivateKey(name, key, undefined, vault);
+    key = "";
+    return await fn({ name, vault, address: evmAddress(name, vault), ephemeral: true });
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+}
+
+/** Viem wallet client for the user's wallet (B3 setup/revoke only). */
+export function userWalletClient(net: Network, w: UserWallet) {
+  const account = owsToViemAccount(w.name, { chain: net.caip2, passphrase: process.env.OWS_PASSPHRASE, vaultPath: w.vault });
   return { client: createWalletClient({ account, chain: net.chain, transport: http(rpcUrl(net)) }), address: account.address };
 }
 
-export function signTypedDataJson(walletName: string, net: Network, json: string): Hex {
-  const r = ows.signTypedData(walletName, net.caip2, json, process.env.OWS_PASSPHRASE, undefined, vaultPath());
+export function signTypedDataJson(w: UserWallet, net: Network, json: string): Hex {
+  const r = ows.signTypedData(w.name, net.caip2, json, w.ephemeral ? undefined : process.env.OWS_PASSPHRASE, undefined, w.vault);
   return normalizeSignature(r.signature, r.recoveryId ?? undefined);
 }
 
-/** EIP-7702 authorization for `implementation`, signed by the user's OWS wallet. */
-export function signAuthorization(walletName: string, net: Network, implementation: Address, nonce: number) {
-  const r = ows.signAuthorization(walletName, net.caip2, implementation, String(nonce), process.env.OWS_PASSPHRASE, undefined, vaultPath());
+/** EIP-7702 authorization for `implementation` (zero address = reset), signed by the user's wallet. */
+export function signAuthorization(w: UserWallet, net: Network, implementation: Address, nonce: number) {
+  const r = ows.signAuthorization(w.name, net.caip2, implementation, String(nonce), w.ephemeral ? undefined : process.env.OWS_PASSPHRASE, undefined, w.vault);
   return { signature: r.signature, recoveryId: r.recoveryId ?? undefined };
 }

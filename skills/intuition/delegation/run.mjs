@@ -7,7 +7,8 @@
  * Skill folders may be read-only once installed, so on first use the scripts are copied to
  * $INTUITION_HOME/runtime/delegation-<content hash> (default ~/.intuition) and their pinned
  * dependencies installed there with `npm ci` from the committed lockfile. Later runs reuse it.
- * In a repo checkout with node_modules present, the scripts run in place.
+ * Developers: INTUITION_DELEGATION_DEV=1 runs the scripts in place (needs `npm ci` in this folder).
+ * stdout carries only the command's JSON result; installer output goes to stderr.
  */
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -56,7 +57,10 @@ function files(dir) {
 }
 
 function runtimeDir() {
-  if (existsSync(join(here, "node_modules", "tsx")) && existsSync(join(here, "node_modules", "viem"))) return here;
+  if (process.env.INTUITION_DELEGATION_DEV === "1") {
+    if (!existsSync(join(here, "node_modules", "tsx"))) fatal("dev_setup", "INTUITION_DELEGATION_DEV=1 needs `npm ci` in " + here);
+    return here;
+  }
   const h = createHash("sha256");
   for (const entry of SHIPPED) {
     const p = join(here, entry);
@@ -68,21 +72,38 @@ function runtimeDir() {
   if (existsSync(join(dir, ".ready"))) return dir;
 
   process.stderr.write(`first run: installing the delegation scripts' pinned dependencies into ${dir} …\n`);
-  const tmp = `${dir}.tmp-${process.pid}`;
-  rmSync(tmp, { recursive: true, force: true });
+  const tmp = `${dir}.tmp-${process.pid}-${Date.now()}`;
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
   for (const entry of SHIPPED) if (existsSync(join(here, entry))) cpSync(join(here, entry), join(tmp, entry), { recursive: true });
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const r = spawnSync(npm, ["ci", "--omit=dev", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: tmp, stdio: ["ignore", "inherit", "inherit"] });
+  // npm's own stdout goes to our stderr: stdout is reserved for the one JSON result.
+  const r = spawnSync("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error"], {
+    cwd: tmp,
+    stdio: ["ignore", 2, 2],
+    shell: process.platform === "win32", // npm.cmd needs a shell on Windows (Node ≥ 20.12.2)
+  });
   if (r.status !== 0) {
     rmSync(tmp, { recursive: true, force: true });
-    console.log(JSON.stringify({ status: "error", code: "install_failed", reason: "npm ci failed — check network access to the npm registry" }));
-    process.exit(1);
+    fatal("install_failed", "npm ci failed — check network access to the npm registry");
   }
   writeFileSync(join(tmp, ".ready"), new Date().toISOString());
-  rmSync(dir, { recursive: true, force: true });
-  renameSync(tmp, dir);
+  // Another first run may have finished meanwhile: keep the one already in place.
+  if (existsSync(join(dir, ".ready"))) {
+    rmSync(tmp, { recursive: true, force: true });
+    return dir;
+  }
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(tmp, dir);
+  } catch {
+    rmSync(tmp, { recursive: true, force: true });
+    if (!existsSync(join(dir, ".ready"))) fatal("install_failed", "could not move the runtime into place — retry");
+  }
   return dir;
+}
+
+function fatal(code, reason) {
+  console.log(JSON.stringify({ status: "error", code, reason }));
+  process.exit(1);
 }
 
 const dir = runtimeDir();

@@ -14,6 +14,13 @@ node run.mjs provision-agent                       # note the agent address
 node run.mjs setup-server --chain mainnet          # or --chain testnet; the page opens in the browser
 ```
 
+## B3 interactive check (also manual: it needs a terminal)
+
+`node run.mjs sign-eoa --chain testnet` with a throwaway key: limits are asked first with no default caps
+(Enter alone re-asks; `unlimited` asks for confirmation), the key prompt echoes nothing, the summary shows
+your address, and after the run no `intuition-signing-*` directory remains in the temp folder
+(`ls $TMPDIR | grep intuition-signing`). Then `node run.mjs revoke --chain testnet` the same way.
+
 ## Checklist
 
 | # | Do | Expect |
@@ -23,15 +30,16 @@ node run.mjs setup-server --chain mainnet          # or --chain testnet; the pag
 | 3 | Create smart account | One MetaMask transaction to the factory `0x69Aa…c77c`; step turns green; the address no longer says "not created yet" |
 | 4 | Approve | One transaction to the MultiVault `approve(<smart account>, 7)` on mainnet (`3` on testnet) |
 | 5 | Leave both permissions on, cap 1 and 0.5, 30 days, Sign | MetaMask shows two **typed-data** signature requests (DelegationManager, primary type Delegation, delegator = the smart account); status says "Saved: positions, create". **Record whether MetaMask shows a warning or blocks the request** |
-| 6 | Grant budget: 1 per 7 days, 90 days | MetaMask shows an Advanced Permissions / recurring budget screen; status says "Budget granted…" (and "paid only to your smart account or the agent" if MetaMask supports payee rules) |
+| 6 | Grant budgets: 1 per 7 days for the smart account, 0.5 for fees, 90 days | MetaMask shows two Advanced Permissions / recurring budget screens, each with a single payee (smart account; agent). Status says "Budgets granted…". If the page refuses ("can't restrict who a budget pays") or the server refuses ("not restricted to paying only …"), **record the exact message and the permission JSON from the browser console** — MetaMask encodes the payee rule differently than expected |
 | 7 | Send 0.5 to the smart account | One transfer transaction |
-| 8 | In a terminal: `node run.mjs status --chain mainnet` | `path: b2`, `delegatorKind: hybrid`, positions + create `active`, `budget7715` present |
-| 9 | `node run.mjs create-atoms --chain mainnet --account <your EOA> --atom "manual-test-<date>"` | `status: success`, `creator` = your EOA on mainnet (smart account on testnet) |
-| 10 | `node run.mjs deposit … --term <termId> --assets 0.1`, then `withdraw … --all` | both `success`; the TRUST comes back to your EOA |
+| 8 | In a terminal: `node run.mjs status --chain mainnet` | `path: b2`, `delegatorKind: hybrid`, positions + create `active`, `budgets7715` with `smart-account` and `gas` |
+| 9 | `node run.mjs create-atoms --chain mainnet --account <your EOA> --atom "caip10:eip155:1155:<your EOA>"` | `status: success`, `created: true`, `creator` = your EOA on mainnet (smart account on testnet) |
+| 10 | `node run.mjs deposit --chain mainnet --account <EOA> --term <termId> --assets 0.1`, then `withdraw … --all` | both `success`; the TRUST comes back to your EOA |
 | 11 | `node run.mjs fund --chain mainnet --account <EOA> --to smart-account --amount 0.2` | `success`, smart account balance +0.2 |
 | 12 | Page → Manage → Revoke "Deposit / withdraw" | MetaMask typed-data (PackedUserOperation, HybridDeleGator) then a transaction to the EntryPoint; `status` shows positions `revoked` |
-| 13 | Remove MultiVault approval; Withdraw TRUST from smart account | two flows succeed; smart account balance ≈ 0 |
-| 14 | MetaMask → Permissions: remove the budget | `fund` now fails |
+| 13 | Remove MultiVault approval; Withdraw TRUST from smart account | two flows succeed; smart account balance = 0 |
+| 14 | MetaMask → Permissions: remove both budgets | `fund` now fails |
+| 15a | Reload the page mid-way | it keeps working (token kept for the tab) |
 | 15 | "I'm done" | The terminal prints `{"status":"ok", … "saved": [...]}` and the server exits |
 
 Report any step that differs, with the MetaMask screenshot for 5 and 6.

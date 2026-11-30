@@ -35,7 +35,7 @@ Run:
 node --test tests/core-pinning-contract.test.mjs
 ```
 
-### Layer A.2: Delegated Writes (B2 / B3)
+### Layer A.2: Delegated Writes (SKILL.md paths B2 / B3 — not the B1/B2 test layers below)
 
 Goal:
 - Caveat encoding, EIP-712 typing, host detection (offline unit tests).
