@@ -154,6 +154,27 @@ Minimum intent object:
 Use base-10 strings for top-level transaction fields in machine-readable JSON:
 `value`, `chainId`, and the same fields inside `proposedTx`.
 
+## Delegated Writes (B2 / B3)
+
+When the agent acts on the user's behalf under an ERC-7710 delegation (`reference/delegation.md`), the
+decision flow above still applies to the **inner** MultiVault call, with these differences:
+
+- Step 6: the receiver (deposit/redeem) and creator (B2 `createAtomsFor` / `createTriplesFor`) is the
+  **user's EOA**, never the agent or the smart account. The delegation pins it on-chain; the policy check
+  must agree.
+- Step 7: the outer transaction targets the DelegationManager
+  (`0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3`, same on both chains) with `value = 0`; allowlist it
+  alongside the MultiVault.
+- Step 8: value limits apply to the inner execution value (what the delegator spends), not the outer
+  `value = 0`. On-chain caps in the delegation are a second, independent limit.
+- Step 10: simulate the exact `redeemDelegations` call from the agent address; the scripts do this, and
+  run the authority gate (`reference/delegation-authority.md`) first.
+- Step 11: in `manual-review` mode, run the action with `--dry-run` and present the simulated result as the
+  approval request; send only after approval.
+
+The delegation scripts do not read this policy file; the host's policy layer decides whether to invoke
+them. Their on-chain caps, expiry and receiver pins hold regardless of policy.
+
 ## Approval Request Output
 
 Use this shape when review is required:

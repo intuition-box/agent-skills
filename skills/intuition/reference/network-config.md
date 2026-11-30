@@ -44,6 +44,14 @@ GRAPHQL="https://testnet.intuition.sh/v1/graphql"
 EXPLORER="https://testnet.explorer.intuition.systems"
 ```
 
+## Delegation Framework (B2 / B3)
+
+MetaMask Delegation Framework v1.3.0 is deployed at the same addresses on both chains. Core contracts:
+DelegationManager `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3`, EIP7702StatelessDeleGator
+`0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B`, HybridDeleGator `0x48dBe696A4D990079e039489bA2053B36E8FFEC4`,
+SimpleFactory `0x69Aa2f9fe1572F1B640E1bbc512f5c3a734fc77c`, EntryPoint v0.7
+`0x0000000071727De22E5E9d8BAf0edAc6f37da032`. Enforcers and terms formats: `reference/delegation.md`.
+
 ## viem Chain Definitions
 
 ```typescript

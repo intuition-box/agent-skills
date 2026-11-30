@@ -35,6 +35,31 @@ Run:
 node --test tests/core-pinning-contract.test.mjs
 ```
 
+### Layer A.2: Delegated Writes (B2 / B3)
+
+Goal:
+- Caveat encoding, EIP-712 typing, host detection (offline unit tests).
+- Full B2 and B3 flows, including on-chain drain attempts, caps, periods, expiry, revocation, the setup
+  server's API hardening and the 7715 budget path (end-to-end).
+
+Artifacts:
+- `skills/intuition/delegation/test/unit.test.ts`
+- `skills/intuition/delegation/test/e2e-b3.ts`, `skills/intuition/delegation/test/e2e-b2.ts`
+
+Run:
+```bash
+cd skills/intuition/delegation && npm ci
+npm test                                                   # unit, offline
+anvil --fork-url https://rpc.intuition.systems/http --chain-id 1155 --hardfork prague &
+node --import tsx test/e2e-b3.ts && node --import tsx test/e2e-b2.ts
+# testnet fork: anvil … testnet RPC --chain-id 13579 --port 8546, then E2E_RPC=http://127.0.0.1:8546 E2E_CHAIN=testnet
+# live testnet (spends ~0.03 tTRUST per suite, returns leftovers):
+#   E2E_LIVE=1 E2E_CHAIN=testnet E2E_RPC=https://testnet.rpc.intuition.systems/http E2E_FUNDER=<ows wallet> node --import tsx test/e2e-b3.ts
+```
+
+Expected: every check `✓`, last line `all checks passed`. The B2 page's MetaMask interaction itself is
+covered by the manual checklist in `skills/intuition/delegation/MANUAL-TEST.md`.
+
 ### Layer A.5: RPC Edge Cases (Read-Only, No Signing)
 
 Goal:

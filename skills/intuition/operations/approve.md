@@ -1,6 +1,6 @@
 # approve
 
-Grant another address permission to deposit into or redeem from your vaults on your behalf. Follow these steps in order.
+Grant another address permission to deposit into, redeem from, or (where supported) create terms for your account on your behalf. Follow these steps in order.
 
 **Requires:** `$RPC`, `$MULTIVAULT`, `$CHAIN_ID` from session setup (`reference/reading-state.md`).
 
@@ -18,8 +18,12 @@ Grant another address permission to deposit into or redeem from your vaults on y
   | `1` | `DEPOSIT` | Sender may call `deposit` / `depositBatch` with this receiver as `receiver` |
   | `2` | `REDEMPTION` | Sender may call `redeem` / `redeemBatch` against this receiver's shares |
   | `3` | `BOTH` | Both of the above |
+  | `4` | `CREATION` | Sender may call `createAtomsFor` / `createTriplesFor` with this account as `creator` |
+  | `5`, `6`, `7` | combinations | `DEPOSIT\|CREATION`, `REDEMPTION\|CREATION`, `ALL` |
 
-- `BOTH = DEPOSIT | REDEMPTION` — the enum is a bitmask, not a priority order. Passing `3` is the only way to grant both in one call; setting `1` then `2` overwrites, it does not combine.
+- The value is a bitmask, not a priority order. Pass the union you want in one call (`3` for deposit + redemption, `7` for everything); setting `1` then `2` overwrites, it does not combine.
+- `CREATION` (`4`–`7`) and `createAtomsFor` / `createTriplesFor` exist only on MultiVault deployments that have them (present on mainnet and absent on testnet as of November 2026). Probe before using: a call to `createAtomsFor(0x…dEaD, [], [])` reverts with `MultiVault_CreatorNotApproved()` (`0x508e81aa`) where it exists and with empty data where it does not; `approve(x, 7)` reverts on deployments without it.
+- An approval hands the sender control over your position, not just the right to add to it: on curves with a deposit fee hook, a delegated deposit can open a higher-tier lot that your next redemption draws from first. Approve only accounts you control (e.g. your own B2 smart account, see `operations/delegation-setup-b2.md`).
 - When `sender == receiver`, no approval is needed. The protocol short-circuits self-acting calls.
 
 ## Step 1: Confirm Direction

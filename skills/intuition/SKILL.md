@@ -1,6 +1,6 @@
 ---
 name: intuition
-description: Use this skill when interacting with the Intuition Protocol on-chain. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, and reading protocol state. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, or the $TRUST token.
+description: Use this skill when interacting with the Intuition Protocol on-chain. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, and reading protocol state, and — when the user opts in — to let the agent act on the user's behalf through scoped ERC-7710 delegations. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, the $TRUST token, or letting an agent stake/create on Intuition for the user.
 license: MIT
 metadata:
   author: jonathanprozzi
@@ -40,13 +40,34 @@ For creating atoms, triples, depositing, or redeeming — requires a funded wall
 7. **Output machine-readable JSON.** Emit exactly one object per write: executable tx `{to, data, value, chainId}`, an approval request object when policy requires review, or a `pin_failed` object when structured atom pinning is unavailable or fails before write generation.
 8. **Verify after broadcast.** Once the caller's wallet layer broadcasts the tx, confirm the result using `reference/post-write-verification.md`: receipt status, deterministic term-ID reconstruction for creation ops, on-chain state deltas for deposits/redeems, optional event decoding, and indexer-lag handling before trusting GraphQL for the new state.
 
+#### Who signs: B1 (default), or let the agent act for the user (B2 / B3)
+
+Path B has three variants. **B1 is the default** and is exactly the flow above: you prepare an unsigned
+transaction and the user's own wallet signs it. Never switch away from B1 on your own.
+
+Only when the user wants the agent to act **on their behalf** (or asks for it), offer delegation:
+
+1. Run `node <skill>/delegation/run.mjs status --chain <chain> --account <user EOA>`. If an active
+   delegation covers the action, follow `operations/delegated-write.md` — no new setup needed.
+2. Otherwise ask: "Do you want your agent to act on your behalf?" — **No** → B1. **Yes** → run
+   `delegation/run.mjs detect-host` and present **all** options with the recommended one first:
+   - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
+   - **B3 — the user's own wallet, upgraded with OWS** (terminal; the user imports their key themselves,
+     never in the chat): `operations/delegation-setup-b3.md`
+   - **B1** stays available.
+   For an option that can't work where you run (`worksHere: false`), state its requirement and how to meet
+   it, and keep B1 for the current task. Never hide an option.
+3. Delegations are scoped (deposit/withdraw with the receiver pinned to the user; create), capped and
+   expiring by choice of the user, revocable only by the user. Read `reference/delegation.md` before
+   setting one up, and `reference/delegation-authority.md` for the checks run before every delegated write.
+
 ### Transitioning from Read to Write
 
 If you start with exploration (Path A) and then need to write based on what you discovered, run the Path B session setup at that point — not before. See the Revalidation Bridge in `reference/graphql-queries.md` for safely transitioning from discovered data to write operations.
 
 ## Prerequisites
 
-- **Wallet infrastructure** — a signing mechanism (wallet MCP tool, backend service, `cast` with a private key). This skill produces unsigned transaction parameters; your infra handles signing and broadcasting.
+- **Wallet infrastructure** — a signing mechanism (wallet MCP tool, backend service, `cast` with a private key). In B1 (default) this skill produces unsigned transaction parameters; your infra handles signing and broadcasting. The opt-in delegated paths (B2/B3) ship scripts in `delegation/` that sign only with the agent's own OWS wallet; the user's key is never handled by the agent.
 - **Funded wallet** — $TRUST (mainnet) or tTRUST (testnet) on the Intuition L3.
 - **RPC access** — public Intuition RPC endpoints, no API keys required.
 - **Pinning capability for structured atoms** — the consuming application's
@@ -148,6 +169,16 @@ operations/                       (Path B: writes — run session setup first)
   batch-deposit.md                Deposit into multiple vaults in one transaction
   batch-redeem.md                 Redeem from multiple vaults in one transaction
   approve.md                      Grant/revoke deposit or redemption approval for delegated flows
+  delegated-write.md              B2/B3: deposit, withdraw, create atoms/triples as the user, under a delegation
+  delegation-setup-b2.md          B2: smart account + delegations + funding from a local page with MetaMask
+  delegation-setup-b3.md          B3: user's EOA upgraded (EIP-7702) and delegations signed with OWS
+  revoke-delegation.md            Revoke delegations (always done by the user)
+
+reference/ (delegated writes)
+  delegation.md                   Paths B1/B2/B3, host detection, scopes, security model, addresses, errors
+  delegation-authority.md         Checks run before every delegated write and before storing a delegation
+
+delegation/                       Scripts for B2/B3 — run with `node <skill>/delegation/run.mjs <command>`
 ```
 
 ## Protocol Model
@@ -377,6 +408,8 @@ To perform a write, open the corresponding operation file and follow its steps e
 | Deposit into multiple vaults | `operations/batch-deposit.md` | Yes — `msg.value = sum(assets)` |
 | Redeem from multiple vaults | `operations/batch-redeem.md` | No — `value = 0` |
 | Delegate deposit/redemption (receiver ≠ sender) | `operations/approve.md` | No — `value = 0` |
+| Act as the user under a delegation (B2/B3) | `operations/delegated-write.md` | Agent sends `redeemDelegations` with `value = 0`; the TRUST comes from the delegator |
+| Set up / revoke delegation | `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/revoke-delegation.md` | — |
 
 For on-chain reads (costs, existence, vault state, previews), follow `reference/reading-state.md`.
 For discovery reads (search, browse, traverse the knowledge graph), follow `reference/graphql-queries.md`.
@@ -412,6 +445,12 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 12. **Counter-triples are automatic** -- Creating a triple also creates its counter-triple vault. Deposit into the counter-triple to signal disagreement.
 
 13. **Separate preview functions for creation and deposit** -- Use `previewAtomCreate`/`previewTripleCreate` when creating. Use `previewDeposit` for existing vaults. Fee calculations differ.
+
+14. **B1 is the default write path** -- Delegated writes (B2/B3) happen only after the user opted in and an active delegation covers the action. Never switch paths silently.
+
+15. **Delegated writes credit the user** -- Under a delegation the MultiVault caller is the delegator, and `receiver` / `creator` is pinned on-chain to the user's EOA. Never pass any other receiver; enforcer reverts mean the action is outside the grant — do not work around them.
+
+16. **Keys stay with their owners** -- Never ask for, accept, store or print the user's private key. B3 key import happens only in the user's own terminal, on their own machine, and the key is deleted from OWS right after. The agent signs only with its own OWS wallet.
 
 ## Error Patterns
 
