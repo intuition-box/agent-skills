@@ -22,7 +22,7 @@ import { resolveNetwork } from "../core/networks.js";
 import { agentWalletClient } from "../core/ows.js";
 import { ensureAgentGas, runDelegated, sendRedeem, simulateRedeem } from "../core/redeem.js";
 import { loadBudget, loadDelegation, type BudgetPurpose, type DelegationRecord } from "../core/store.js";
-import { capUsage } from "../core/verify.js";
+import { authorityGate, capUsage } from "../core/verify.js";
 import { hybridAccount } from "../core/hybrid.js";
 
 const op = process.argv[2];
@@ -37,9 +37,15 @@ main(async () => {
   const agent = agentWalletClient(net).address;
   const mv = net.multiVault;
 
-  const need = (scope: "positions" | "create" | "gas"): DelegationRecord =>
-    loadDelegation(net.chainId, account, scope) ??
-    fail("no_delegation", `no "${scope}" delegation for ${account} on ${net.name} — use B1 (unsigned tx) or set up B2/B3 first`);
+  /** Load the delegation for a scope and run the authority gate first, so its verdict (revoked, expired…) wins over balance errors. */
+  const need = async (scope: "positions" | "create" | "gas"): Promise<DelegationRecord> => {
+    const rec =
+      loadDelegation(net.chainId, account, scope) ??
+      fail("no_delegation", `no "${scope}" delegation for ${account} on ${net.name} — use B1 (unsigned tx) or set up B2/B3 first`);
+    const gate = await authorityGate(client, net, rec, agent);
+    if (!gate.ok) fail(`authority_${gate.code}`, gate.reason, { scope, account });
+    return rec;
+  };
 
   /** Who pays the TRUST: the delegator (EOA in B3, smart account in B2). Checked after any gas refill. */
   const assertFunds = async (rec: DelegationRecord, value: bigint) => {
@@ -94,7 +100,7 @@ main(async () => {
 
   switch (op) {
     case "deposit": {
-      const rec = need("positions");
+      const rec = await need("positions");
       const termId = termArg();
       const curveId = await curveOf();
       const assets = parseTrust(str(args, "assets") ?? fail("missing_argument", "--assets <TRUST>"), "--assets");
@@ -111,7 +117,7 @@ main(async () => {
     }
 
     case "withdraw": {
-      const rec = need("positions");
+      const rec = await need("positions");
       const termId = termArg();
       const curveId = await curveOf();
       const max = await client.readContract({ address: mv, abi: multiVaultAbi, functionName: "maxRedeem", args: [account, termId, curveId] });
@@ -127,7 +133,7 @@ main(async () => {
     }
 
     case "create-atoms": {
-      const rec = need("create");
+      const rec = await need("create");
       const atoms: Hex[] = [
         ...multiFlag("atom").map((a) => stringToHex(a)),
         ...multiFlag("atom-hex").map((h) => (isHex(h) && h.length > 2 ? (h as Hex) : fail("bad_argument", `bad --atom-hex ${h}`))),
@@ -152,7 +158,7 @@ main(async () => {
     }
 
     case "create-triples": {
-      const rec = need("create");
+      const rec = await need("create");
       const triples = multiFlag("triple").map((t) => {
         const parts = t.split(",").map((x) => x.trim());
         if (parts.length !== 3 || !parts.every((p) => isHex(p) && p.length === 66)) fail("bad_argument", `--triple must be <subjectId>,<predicateId>,<objectId> (bytes32), got "${t}"`);
@@ -212,7 +218,7 @@ main(async () => {
 
     case "refill-gas": {
       // Explicit refill: no automatic refill first (it would draw on the same allowance).
-      const rec = need("gas");
+      const rec = await need("gas");
       const amount = parseTrust(str(args, "amount") ?? fail("missing_argument", "--amount <TRUST>"), "--amount");
       if (amount === 0n) fail("bad_argument", "--amount must be greater than 0");
       const r = await runDelegated(client, net, rec, agent, { target: agent, value: amount, data: "0x" }, { dryRun });

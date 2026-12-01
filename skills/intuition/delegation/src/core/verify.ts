@@ -99,7 +99,7 @@ export async function authorityGate(client: PublicClient, net: Network, rec: Del
   const kind = await accountKind(client, d.delegator);
   const expected = rec.path === "b3" ? "7702-delegator" : "hybrid";
   if (kind !== expected)
-    return no("not_executable", `delegator ${d.delegator} is "${kind}", expected "${expected}"${rec.path === "b3" && kind === "eoa" ? " (the EIP-7702 upgrade was reset)" : ""}`);
+    return no("not_executable", `delegator ${d.delegator} is "${kind}", expected "${expected}"${rec.path === "b3" && kind === "eoa" ? " (its EIP-7702 upgrade was removed)" : ""}`);
   return { ok: true, delegation: d };
 }
 

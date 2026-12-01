@@ -28,12 +28,12 @@
 import type { Address } from "viem";
 import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
 import { accountKind, assertDomain, publicClient } from "../core/client.js";
-import { ask, bool, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
+import { ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
 import { delegationHash, delegationTypedDataJson, fromJson, permissionContext, randomSalt, splitSignature, toJson, type Delegation } from "../core/delegation.js";
 import { agentWalletClient, signAuthorization, signTypedDataJson, userWalletClient, withUserWallet, type UserWallet } from "../core/ows.js";
 import { delegationManagerAbi } from "../core/abi.js";
 import { DEFAULTS, buildScope, type ScopeName } from "../core/scopes.js";
-import { loadAgentConfig, loadHistory, saveDelegation, type DelegationRecord } from "../core/store.js";
+import { loadAgentConfig, loadDelegation, loadHistory, saveDelegation, type DelegationRecord } from "../core/store.js";
 import { checkSignedDelegation } from "../core/verify.js";
 
 const DAY = 86_400;
@@ -111,7 +111,7 @@ async function upgradeIfNeeded(net: Network, wallet: UserWallet, account: Addres
 
 main(async () => {
   const args = parseArgs();
-  const net = resolveNetwork(str(args, "chain"));
+  const net = resolveNetwork(chainFlag(args, true));
   const walletFlag = str(args, "wallet");
   if (bool(args, "yes") && !walletFlag) fail("bad_argument", "--yes needs --wallet; the default flow is interactive and asks for your key itself");
   const interactive = !bool(args, "yes");
@@ -217,10 +217,6 @@ main(async () => {
       if (!v.hashMatchesChain) fail("verify_failed", `${scope}: local struct hash differs from DelegationManager.getDelegationHash`);
       if (v.ecdsaSigner?.toLowerCase() !== account.toLowerCase()) fail("verify_failed", `${scope}: signature does not recover to ${account}`);
       if (!v.erc1271Ok) fail("verify_failed", `${scope}: ${account}.isValidSignature rejected the signature`);
-      for (const old of loadHistory(net.chainId, account, scope)) {
-        const off = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [old.delegationHash] });
-        if (!off && old.path === "b3") replaced.push(old);
-      }
       const rec: DelegationRecord = {
         version: 1,
         kind: "delegation",
@@ -241,11 +237,32 @@ main(async () => {
       log(`  ✓ ${scope} signed and verified`);
     }
 
-    // 3. Old delegations for the same scopes stay valid on-chain until revoked ------------------
+    // 3. Earlier delegations (any scope) stay valid on-chain until revoked — including ones that were
+    //    only suspended because the account's 7702 code was cleared: this upgrade revives them. ----
+    //    Normally only replaced (non-current) ones are listed. When this run (re-)upgraded the account,
+    //    e.g. after a wallet cleared its code, the current ones of other scopes are listed too: they
+    //    were suspended, and the upgrade just revived them.
+    const newHashes = new Set(Object.values(saved).map((v: any) => String(v.hash).toLowerCase()));
+    const current = new Set(
+      (["positions", "create", "gas"] as const)
+        .map((sc) => loadDelegation(net.chainId, account, sc)?.delegationHash.toLowerCase())
+        .filter((h): h is string => Boolean(h)),
+    );
+    for (const old of loadHistory(net.chainId, account)) {
+      if (old.path !== "b3" || newHashes.has(old.delegationHash.toLowerCase())) continue;
+      if (!upgrade.upgraded && current.has(old.delegationHash.toLowerCase())) continue;
+      if (old.summary.expiresAt !== null && old.summary.expiresAt <= chainNow) continue;
+      const off = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [old.delegationHash] });
+      if (!off) replaced.push(old);
+    }
     const revokedPrevious: string[] = [];
     if (replaced.length) {
-      log(`\n${replaced.length} earlier permission(s) for these scopes are still valid on-chain.`);
-      const doRevoke = interactive ? await confirm("Revoke them now (your account pays a tiny fee)?") : bool(args, "revoke-previous");
+      log(`\n${replaced.length} earlier permission(s) of this account are still valid on-chain:`);
+      for (const r of replaced)
+        log(`  ${r.scope} ${r.delegationHash.slice(0, 10)}… cap ${r.summary.capWei ? fmt(BigInt(r.summary.capWei)) + " TRUST" : "UNLIMITED"}, ${r.summary.expiresAt ? "expires " + new Date(r.summary.expiresAt * 1000).toISOString() : "no expiry"}`);
+      const doRevoke = interactive
+        ? ["y", "yes"].includes((await ask("Revoke them now? Recommended (your account pays a tiny fee) (yes/no)", "yes")).toLowerCase())
+        : bool(args, "revoke-previous");
       if (doRevoke) {
         const { client: w } = userWalletClient(net, wallet);
         for (const old of replaced) {

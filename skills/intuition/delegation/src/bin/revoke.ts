@@ -7,23 +7,21 @@
  *  Disables every still-valid delegation of those scopes ever signed for this account (current and
  *  replaced ones), sent by the user's EOA (DelegationManager requires msg.sender == delegator).
  *
- *    node <skill>/delegation/run.mjs revoke --chain mainnet --reset
- *  Emergency switch: resets the EOA's EIP-7702 code to nothing. With no code, no delegation of this
- *  account can execute any more. The reset authorization is signed by the user; if the EOA has no TRUST
- *  left for the fee, the agent's wallet submits it (submitting can only remove the agent's own access).
+ *  If the account has too little TRUST for the fees, the agent's wallet first sends it just enough (the
+ *  revocations themselves are always sent by the user's account).
  *
  *  B2 — revocation is signed by the smart account's owner in MetaMask, on the setup page
  *  (`run.mjs setup-server`). This command prints that instruction.
  *
  *  --wallet <ows wallet>   use an existing OWS wallet instead of the hidden prompt (advanced, tests)
  */
-import { zeroAddress, type Address } from "viem";
+import type { Address } from "viem";
 import { delegationManagerAbi } from "../core/abi.js";
-import { accountKind, publicClient } from "../core/client.js";
-import { bool, chainFlag, fail, log, main, out, parseArgs, str } from "../core/cli.js";
-import { fromJson, splitSignature } from "../core/delegation.js";
+import { publicClient } from "../core/client.js";
+import { chainFlag, fail, fmt, log, main, out, parseArgs, str } from "../core/cli.js";
+import { fromJson } from "../core/delegation.js";
 import { FRAMEWORK, resolveNetwork } from "../core/networks.js";
-import { agentWalletClient, signAuthorization, userWalletClient, withUserWallet } from "../core/ows.js";
+import { agentWalletClient, userWalletClient, withUserWallet } from "../core/ows.js";
 import { listAccounts, loadHistory, type DelegationRecord } from "../core/store.js";
 import type { ScopeName } from "../core/scopes.js";
 
@@ -38,7 +36,9 @@ main(async () => {
   const accountFlag = str(args, "account");
   const candidates: Address[] = accountFlag ? [accountFlag as Address] : listAccounts(net.chainId);
   for (const a of candidates) {
-    if (loadHistory(net.chainId, a).some((r) => r.path === "b2"))
+    const hist = loadHistory(net.chainId, a);
+    // Only redirect when this account has B2 permissions and nothing B3 to revoke here.
+    if (hist.some((r) => r.path === "b2") && !hist.some((r) => r.path === "b3"))
       if (accountFlag || candidates.length === 1)
         return out({
           status: "action_required",
@@ -52,26 +52,24 @@ main(async () => {
     const account = wallet.address;
     const { client: w } = userWalletClient(net, wallet);
 
-    if (bool(args, "reset")) {
-      const kind = await accountKind(client, account);
-      if (kind === "eoa") return out({ status: "ok", chain: net.name, account, reset: "nothing to reset — the account has no code" });
-      const bal = await client.getBalance({ address: account });
-      const selfPay = bal >= (await client.getGasPrice()) * 200_000n;
-      const nonce = (await client.getTransactionCount({ address: account })) + (selfPay ? 1 : 0);
-      const sig = signAuthorization(wallet, net, zeroAddress, nonce);
-      const { r, s, yParity } = splitSignature(("0x" + sig.signature.replace(/^0x/, "")) as `0x${string}`, sig.recoveryId);
-      const authorizationList = [{ address: zeroAddress, chainId: net.chainId, nonce, r, s, yParity }];
-      const payer: any = selfPay ? w : agentWalletClient(net).client;
-      log(`sending the EIP-7702 reset (fee paid by ${selfPay ? "your account" : "the agent"})…`);
-      const hash = await payer.sendTransaction({ account: payer.account!, chain: net.chain, to: account, value: 0n, gas: 120_000n, authorizationList } as any);
-      const rc = await client.waitForTransactionReceipt({ hash });
-      const after = await accountKind(client, account);
-      if (rc.status !== "success" || after !== "eoa") fail("reset_failed", `reset ${hash} did not clear the account's code (now: ${after})`);
-      return out({ status: "ok", chain: net.name, account, reset: `${net.explorer}/tx/${hash}`, effect: "no delegation of this account can execute any more; sign-eoa upgrades it again if needed" });
-    }
-
     const recs: DelegationRecord[] = scopes.flatMap((s) => loadHistory(net.chainId, account, s)).filter((r) => r.path === "b3");
     if (!recs.length) fail("no_delegation", `no B3 delegations on record for ${account} on ${net.name}`);
+    // Fee sponsoring: revocations must come from the user's account (msg.sender == delegator). If it can't
+    // pay — e.g. the agent spent its balance — the agent sends it exactly what the revocations need.
+    const gasPrice = await client.getGasPrice();
+    const need = gasPrice * 2n * 150_000n * BigInt(recs.length);
+    const have = await client.getBalance({ address: account });
+    let sponsored: string | null = null;
+    if (have < need) {
+      const agentW = agentWalletClient(net);
+      const top = need - have;
+      if ((await client.getBalance({ address: agentW.address })) <= top)
+        fail("no_gas", `your account needs ${fmt(top)} TRUST more for the revocation fees and the agent can't cover it — send a little TRUST to ${account}, then run revoke again`);
+      log(`your account can't pay the fees: the agent sends it ${fmt(top)} TRUST first…`);
+      const h = await agentW.client.sendTransaction({ account: agentW.client.account!, chain: net.chain, to: account, value: top });
+      await client.waitForTransactionReceipt({ hash: h });
+      sponsored = fmt(top);
+    }
     const results: Record<string, string> = {};
     for (const r of recs) {
       const key = `${r.scope}:${r.delegationHash.slice(0, 10)}`;
@@ -102,7 +100,8 @@ main(async () => {
       chain: net.name,
       account,
       results,
-      ...(failed ? { next: "if the account has no TRUST for fees, run `revoke --reset` (the agent pays that fee)" } : {}),
+      ...(sponsored ? { feesSponsoredByAgent: sponsored } : {}),
+      ...(failed ? { next: "re-run revoke; if fees are the problem, send a little TRUST to the account" } : {}),
     });
   });
 });

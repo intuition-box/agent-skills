@@ -16,15 +16,14 @@ It disables, from the user's EOA, every still-valid delegation of those scopes e
 account — the current ones and any they replaced. Default: all three scopes. Output: `results` per
 delegation (`revoked <link>` / `already revoked` / `FAILED …`), `status: ok` or `partial`.
 
-If the EOA has no TRUST left for the fee, or as an emergency stop:
+The revocations are always sent by the user's account (the DelegationManager requires it). If that
+account has too little TRUST for the fees — for instance because the agent spent its balance — the agent's
+wallet first sends it exactly what's needed (`feesSponsoredByAgent` in the output). If the agent can't
+either (`no_gas`), the user sends a little TRUST to their account from any wallet and runs it again.
 
-```bash
-node <skill>/delegation/run.mjs revoke --chain <chain> --reset
-```
-
-This resets the EOA's EIP-7702 code. With no code, **no** delegation of the account can execute any more.
-The user signs the reset; if their account can't pay the fee, the agent's wallet submits it (that can only
-remove the agent's own access). Running `sign-eoa` later upgrades the account again.
+Don't use an EIP-7702 "reset to address 0" to stop the agent: it only suspends delegations (re-upgrading the
+account revives every unrevoked one), and on Intuition testnet it left accounts unable to send ordinary
+transactions (inconsistent nonce state, observed 2026-11-30). Revoke instead.
 
 ## B2 (smart account)
 
@@ -49,7 +48,7 @@ pointing to the page.
 ## Check
 
 `status` shows the scope `revoked` and `olderStillValid: 0`; any further action returns
-`authority_revoked` (or `authority_not_executable` after a B3 reset).
+`authority_revoked`.
 
 ## Expiry vs revocation
 

@@ -4,7 +4,7 @@ import { parseEther, formatEther, isAddress, getAddress, type Address } from "vi
 export type Args = { pos: string[]; flags: Record<string, string | true> };
 
 /** Flags that never take a value, so `--yes foo` can't swallow the next token. */
-const BOOLEAN_FLAGS = new Set(["dry-run", "all", "yes", "no-gas", "no-open", "install", "reset", "revoke-previous"]);
+const BOOLEAN_FLAGS = new Set(["dry-run", "all", "yes", "no-gas", "no-open", "install", "revoke-previous"]);
 
 export function parseArgs(argv = process.argv.slice(2)): Args {
   const pos: string[] = [];
@@ -142,6 +142,7 @@ export async function askSecret(question: string): Promise<string> {
         }
         if (c === "\u0003") {
           stdin.setRawMode(false);
+          stdin.pause();
           stdin.off("data", onData);
           process.stderr.write("\n");
           return reject(new CliError("cancelled", "cancelled"));

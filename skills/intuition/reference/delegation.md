@@ -59,7 +59,7 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
 | `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
 | `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas |
-| `revoke --chain C [--scopes …] [--reset]` | **user, own terminal** | B3: disable delegations, or reset the EOA's 7702 code; B2: points to the page |
+| `revoke --chain C [--scopes …]` | **user, own terminal** | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
 
 `--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
 chose for the session); read-only commands default to mainnet. Common flags: `--account <user EOA>`,
@@ -142,7 +142,8 @@ address) and a periodic limit. Otherwise use transfers.
 
 Before each action the agent checks its own gas; below 0.05 TRUST it refills min(0.2 TRUST, what the period
 still allows) from the gas delegation / gas budget. A refill is a transaction too: with (almost) no gas
-the agent can't refill itself — `agent_no_gas`, ask the user to send it a little TRUST.
+the agent can't refill itself — `agent_no_gas`, ask the user to send it a little TRUST. For B2 the remaining period allowance is read from
+the gas budget's own periodic caveat.
 
 ## Contract addresses (both chains)
 
@@ -179,7 +180,8 @@ bytecode verified on both chains). DelegationManager `VERSION()` = `1.3.0`.
 | NativeTokenPeriodTransfer | `uint256 periodAmount ‖ uint256 periodDuration ‖ uint256 startDate` |
 | Timestamp | `uint128 validAfter ‖ uint128 validBefore` (0 = unset, bounds exclusive, compared to `block.timestamp`) |
 
-All of these accept only single-call, default-execution mode.
+Each scope includes enforcers that accept only single-call, default-execution mode, so batch execution
+modes are rejected.
 
 ## EIP-712
 
@@ -205,14 +207,16 @@ redemption draws from first. Only approve the user's own smart account.
 
 - B3: the user runs `revoke` in their own terminal (key at a hidden prompt, temporary vault): every
   still-valid delegation of the chosen scopes — current and replaced — is disabled by the EOA itself.
-  If the EOA has no TRUST left for the fee: `revoke --reset` resets the EOA's 7702 code (the agent may pay
-  that fee; it can only remove the agent's own access). With no code, nothing delegated by the account
-  can execute.
+  If the EOA has too little TRUST for the fees, the agent's wallet first sends it exactly what's needed.
+  Don't stop the agent with a 7702 reset to address 0: it only suspends delegations (re-upgrading revives
+  unrevoked ones) and left accounts unable to send transactions on Intuition testnet. `sign-eoa` lists every
+  still-valid earlier delegation whenever it upgrades an account (e.g. after a wallet reset it), and
+  recommends revoking them.
 - B2: on the setup page — revoke each permission (owner-signed UserOp, submitted by the owner's EOA, fee
   pre-deposited to the EntryPoint by the EOA), remove the MultiVault approval, withdraw the smart
   account's TRUST. Budgets are revoked in MetaMask → Permissions.
-- Re-signing a scope does not disable the previous delegation: B3 `sign-eoa` offers to revoke the ones it
-  replaces in the same run; `status` shows `olderStillValid` per scope.
+- Re-signing a scope does not disable the previous delegation: B3 `sign-eoa` lists every still-valid
+  earlier delegation of the account and recommends revoking them; `status` shows `olderStillValid` per scope.
 - Expiry: delegations die on their own at `validBefore`.
 
 The agent cannot revoke on the user's behalf, by design.
@@ -224,7 +228,7 @@ The agent cannot revoke on the user's behalf, by design.
 | `no_delegation` | no delegation on record for this account / scope / chain | B1, or offer B2/B3 setup |
 | `authority_revoked` | the user revoked it | stop; tell the user; B1 for this task |
 | `authority_expired` | past `validBefore` (chain time) | offer to renew (B3: `sign-eoa`; B2: setup page) |
-| `authority_not_executable` | delegator isn't the expected account kind (B3 EOA reset, B2 account missing) | stop; set up again if the user wants |
+| `authority_not_executable` | delegator isn't the expected account kind (B3 EOA no longer upgraded, B2 account missing) | stop; set up again if the user wants |
 | `authority_wrong_delegate` | delegation is for another agent wallet | the agent wallet changed; set up again |
 | `authority_tampered`, `authority_wrong_chain`, `authority_wrong_manager`, `authority_unsupported_chain` | the local record doesn't match / was edited | stop; set up again |
 | `authority_paused` | DelegationManager redemptions paused | wait; B1 meanwhile |
@@ -240,6 +244,8 @@ The agent cannot revoke on the user's behalf, by design.
 | `missing_argument`, `bad_argument`, `bad_command` | wrong invocation | fix the call |
 | `needs_terminal`, `cancelled`, `bad_key` | B3 signing must be run by the user in a terminal | give the user the command |
 | `verify_failed`, `upgrade_failed`, `upgrade_reverted`, `account_delegated_elsewhere`, `not_an_eoa` | B3 setup refused | read `reason`; B2 for contract accounts |
+| `no_gas` | neither the account nor the agent can pay the revocation fees | the user sends a little TRUST to their account, then `revoke` again |
+| `status: "partial"` (from `revoke`) | some revocations failed | read `results`; run `revoke` again |
 | `no_agent`, `install_failed`, `node_too_old` | environment | `provision-agent`; network access; Node ≥ 20.6 |
 | `unexpected` | unhandled error | report `reason` |
 

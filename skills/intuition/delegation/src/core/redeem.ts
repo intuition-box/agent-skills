@@ -5,12 +5,12 @@
 import { parseEther, type Address, type Hex, type PublicClient } from "viem";
 import { errorMessage, findRevertData } from "./client.js";
 import { explainRevert } from "./errors.js";
-import { MODE_SINGLE_DEFAULT, encodeExecution, redeemCalldata } from "./delegation.js";
+import { MODE_SINGLE_DEFAULT, delegationHash, encodeExecution, redeemCalldata } from "./delegation.js";
 import { FRAMEWORK, type Network } from "./networks.js";
 import { agentWalletClient } from "./ows.js";
 import { DEFAULTS } from "./scopes.js";
 import { loadBudget, loadDelegation, type DelegationRecord } from "./store.js";
-import { authorityGate } from "./verify.js";
+import { authorityGate, decodePermissionContext } from "./verify.js";
 import { fail, fmt, log } from "./cli.js";
 
 export type Call = { target: Address; value: bigint; data: Hex };
@@ -92,7 +92,18 @@ export async function ensureAgentGas(client: PublicClient, net: Network, account
   const gasRec = loadDelegation(net.chainId, account, "gas");
   if (gasRec) sources.push({ label: "the gas delegation", ctx: gasRec.permissionContext, available: () => periodAvailable(client, gasRec.delegationHash, gasRec.delegation.caveats) });
   const budget = loadBudget(net.chainId, account, "gas");
-  if (budget) sources.push({ label: "the 7715 gas budget", ctx: budget.context, available: async () => null });
+  if (budget)
+    sources.push({
+      label: "the 7715 gas budget",
+      ctx: budget.context,
+      available: async () => {
+        // The periodic limit sits on one delegation of the permission chain; its hash keys the allowance.
+        const holder = decodePermissionContext(budget.context).find((d) =>
+          d.caveats.some((c) => c.enforcer.toLowerCase() === FRAMEWORK.enforcers.nativeTokenPeriodTransfer.toLowerCase()),
+        );
+        return holder ? periodAvailable(client, delegationHash(holder), holder.caveats) : null;
+      },
+    });
 
   const target = parseEther(DEFAULTS.minAgentGas) * 4n;
   for (const src of sources) {

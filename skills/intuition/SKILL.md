@@ -453,7 +453,7 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 
 14. **B1 is the default write path** -- Delegated writes (B2/B3) happen only after the user opted in and an active delegation covers the action. Never switch paths silently.
 
-15. **Delegated writes credit the user** -- Under a delegation the MultiVault caller is the delegator, and `receiver` / `creator` is pinned on-chain to the user's EOA. Never pass any other receiver; enforcer reverts mean the action is outside the grant — do not work around them.
+15. **Delegated writes credit the user** -- Under a delegation the MultiVault caller is the delegator, and `receiver` (and `creator`, where `createAtomsFor` exists or in B3) is pinned on-chain to the user's EOA; in B2 without `createAtomsFor` the creator is the user's own smart account. Never pass any other receiver; enforcer reverts mean the action is outside the grant — do not work around them.
 
 16. **Keys stay with their owners** -- Never ask for, accept, store or print the user's private key. B3 key import happens only in the user's own terminal, on their own machine, and the key is deleted from OWS right after. The agent signs only with its own OWS wallet.
 

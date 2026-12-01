@@ -32,7 +32,8 @@ Before any delegation is stored (B3 `sign-eoa`, B2 setup server):
 - B2: the smart account is a deployed Hybrid DeleGator whose `owner()` is the connected EOA, and the
   caveats equal the ones the server derives itself from the requested scope, cap and expiry (a page that
   submits anything else is refused).
-- B2 ERC-7715 budgets: leaf delegated to the agent, root signed by the connected account, a periodic
+- B2 ERC-7715 budgets: leaf delegated to the agent, root delegator = the connected account (signatures
+  are checked on-chain at redemption), a periodic
   native-token limit present, an AllowedTargets caveat restricting transfers to exactly the one payee
   (smart account or agent), not revoked, and deployment dependencies (if any) only via SimpleFactory.
 

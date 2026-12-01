@@ -79,8 +79,12 @@ export function fork(rpc: string, chain?: Chain) {
       const bal = await client.getBalance({ address: from.address });
       const fee = (await client.getGasPrice()) * 200_000n;
       if (bal <= fee) return;
-      const hash = await from.send(funder, bal - fee);
-      await client.waitForTransactionReceipt({ hash });
+      try {
+        const hash = await from.send(funder, bal - fee);
+        await client.waitForTransactionReceipt({ hash });
+      } catch (e: any) {
+        console.log(`  ! could not return ${bal - fee} wei from ${from.address}: ${e?.details ?? e?.shortMessage ?? e}`);
+      }
     },
     async snapshot(): Promise<Hex> {
       return (await client.request({ method: "evm_snapshot" as any, params: [] as any })) as Hex;

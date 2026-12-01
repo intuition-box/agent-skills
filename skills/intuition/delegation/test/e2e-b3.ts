@@ -142,11 +142,29 @@ check("revoked delegation is refused", after.status === "error" && after.code ==
 const noChain = run({ ...env, INTUITION_CHAIN: "" }, "deposit", "--account", user, "--term", termId, "--assets", "0.1", "--dry-run");
 check("write commands require --chain", noChain.status === "error" && noChain.code === "missing_argument", noChain);
 
-// emergency reset: clears the 7702 code, so nothing delegated by this account can execute
-const reset = run(env, "revoke", "--wallet", "sign-me", "--reset");
-check("revoke --reset clears the account's code", reset.status === "ok" && /tx/.test(reset.reset ?? ""), reset);
-const afterReset = run(env, "create-atoms", "--account", user, "--atom", label + "-after-reset", "--dry-run");
-check("after reset, even unrevoked delegations can't execute", afterReset.status === "error" && afterReset.code === "authority_not_executable", afterReset);
+// fee sponsoring: drain the user's account below the revocation fee; the agent tops it up, then the user revokes
+if (!LIVE) {
+  await f.client.request({ method: "anvil_setBalance" as any, params: [user, "0x1"] as any });
+  const sp = run(env, "revoke", "--wallet", "sign-me", "--scopes", "create,gas");
+  check("revoke works when the account can't pay: the agent sponsors the fee", sp.status === "ok" && typeof sp.feesSponsoredByAgent === "string", sp);
+  const createGone = run(env, "create-atoms", "--account", user, "--atom", label + "-after", "--dry-run");
+  check("create is revoked afterwards", createGone.status === "error" && createGone.code === "authority_revoked", createGone);
+
+  // a wallet clearing the account's 7702 code only suspends delegations; re-upgrading must surface them
+  await f.fund(user, "5");
+  run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "create", "--cap-create", "1", "--expiry-days", "30", "--no-gas", "--yes");
+  await f.client.request({ method: "anvil_setCode" as any, params: [user, "0x"] as any });
+  const suspended = run(env, "create-atoms", "--account", user, "--atom", label + "-suspended", "--dry-run");
+  check("with the code cleared, delegations can't execute", suspended.status === "error" && suspended.code === "authority_not_executable", suspended);
+  const revive = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "1", "--expiry-days", "30", "--no-gas", "--yes", "--revoke-previous");
+  check("re-upgrade lists and revokes revived delegations, current ones of other scopes included", revive.status === "ok" && revive.upgrade?.upgraded === true && revive.revokedPrevious?.length >= 1 && revive.previousStillValid === 0, revive);
+  const revived = run(env, "create-atoms", "--account", user, "--atom", label + "-revived", "--dry-run");
+  check("the revived create delegation is revoked", revived.status === "error" && revived.code === "authority_revoked", revived);
+}
+const st2 = run(env, "status");
+check("status: no older delegation still valid", Object.values(st2.accounts?.[0]?.delegations ?? {}).every((d: any) => d.olderStillValid === 0), st2.accounts?.[0]?.delegations);
+const signNoChain = run({ ...env, INTUITION_CHAIN: "" }, "sign-eoa", "--wallet", "sign-me", "--cap-positions", "1", "--cap-create", "1", "--yes");
+check("sign-eoa requires --chain", signNoChain.status === "error" && signNoChain.code === "missing_argument", signNoChain);
 
 // 8. live: return leftovers to the funder -------------------------------------------------------
 for (const name of ["sign-me", "e2e-agent"]) {

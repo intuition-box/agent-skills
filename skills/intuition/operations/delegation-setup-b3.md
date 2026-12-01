@@ -5,9 +5,10 @@ For users comfortable with a terminal. The user's EOA is upgraded in place with 
 user's EOA**: deposits, withdrawals and creations are the user's own.
 
 The user runs one command in their own terminal. It asks for the limits, then for the private key at a
-hidden prompt; the key is imported into a throwaway OWS vault in a fresh temp directory, used to sign, and
-deleted when the command ends, even on error. It never reaches the agent's wallet vault, the environment,
-the chat, or any file that outlives the run. See `reference/delegation.md` for scopes, guarantees and
+hidden prompt; the key is imported into a throwaway OWS vault in a fresh temp directory, encrypted with a
+random passphrase that exists only in the command's memory, used to sign, and the vault is deleted when the
+command ends — on success, error, Ctrl-C or a closed terminal. It never reaches the agent's wallet vault,
+the environment or the chat. See `reference/delegation.md` for scopes, guarantees and
 residual risks, and addresses.
 
 **Requires:** the agent runs on the user's own computer (`detect-host` not `remote`), Node ≥ 20.6, network
@@ -59,8 +60,8 @@ It asks, in order:
 
 Then it shows the account and a summary, asks for confirmation, upgrades the EOA if needed (the agent pays
 this transaction), signs, verifies each delegation against the chain (struct hash, ECDSA signer,
-ERC-1271), saves them, and — if earlier delegations for the same scopes are still valid — offers to
-revoke them in the same run (the account pays a tiny fee).
+ERC-1271), saves them, and — if earlier delegations of the account, in any scope, are still valid — lists
+them and recommends revoking them in the same run (the account pays a tiny fee).
 
 `--scopes positions,create,gas` limits what is signed; `--no-gas` skips the refill. Limits can also be
 passed as flags (`--cap-positions 50 --cap-create 5 --expiry-days 30 --gas-amount 1 --gas-days 7`); the
