@@ -182,12 +182,12 @@ if (createFor) {
   const auth = await wc.signAuthorization({ contractAddress: FRAMEWORK.eip7702StatelessDeleGatorImpl, executor: "self" });
   await wc.sendTransaction({ authorizationList: [auth], to: owner.address, data: "0x" } as any);
   const now = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
-  const grant = async (payees: Address[], amount: string) => {
+  const grant = async (payeeList: Address[], amount: string) => {
     const d: Delegation = {
       delegate: agent,
       delegator: owner.address,
       authority: FRAMEWORK.rootAuthority,
-      caveats: [caveat.allowedTargets(payees), caveat.exactCalldata("0x"), caveat.periodicNative(parseEther(amount), 7 * 86400, now), caveat.expiresAt(now + 90 * 86400)],
+      caveats: [caveat.allowedTargets(payeeList), caveat.exactCalldata("0x"), caveat.periodicNative(parseEther(amount), 7 * 86400, now), caveat.expiresAt(now + 90 * 86400)],
       salt: randomSalt(),
       signature: "0x",
     };
@@ -196,7 +196,7 @@ if (createFor) {
       chainId: `0x${net.chainId.toString(16)}`,
       to: agent,
       permission: { type: "native-token-periodic", isAdjustmentAllowed: false, data: { periodAmount: parseEther(amount).toString(), periodDuration: 7 * 86400, startTime: now } },
-      rules: [{ type: "payee", data: { addresses: payees } }, { type: "expiry", data: { timestamp: now + 90 * 86400 } }],
+      rules: [{ type: "payee", data: { addresses: payeeList } }, { type: "expiry", data: { timestamp: now + 90 * 86400 } }],
       context: permissionContext([d]),
       dependencies: [],
       delegationManager: FRAMEWORK.delegationManager,

@@ -1,7 +1,9 @@
 # Delegated Authority Gate
 
-Checks the agent runs before **every** redemption. `delegation/src/core/verify.ts` (`authorityGate`)
-implements them and every action command calls it; this file states the contract so agents and
+Checks the agent runs before every redemption of a delegation it stores per scope (`positions`,
+`create`, `gas`). `delegation/src/core/verify.ts` (`authorityGate`) implements them and `deposit`,
+`withdraw`, `create-*` and `refill-gas` call it; `fund` and the automatic gas refill, which redeem a 7715
+budget or the gas delegation, rely on simulation (check 9) and the on-chain caveats; this file states the contract so agents and
 reviewers can reason about it, and so hosts that redeem with their own code apply the same gate.
 
 | # | Check | Fails with |

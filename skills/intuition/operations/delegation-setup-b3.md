@@ -58,10 +58,11 @@ It asks, in order:
 | Recurring gas refill | proposed: 1 TRUST / 7 days | lets the agent top up its own gas, paid only to itself |
 | Private key | hidden | imported into a temporary vault, deleted at the end |
 
-Then it shows the account and a summary, asks for confirmation, upgrades the EOA if needed (the agent pays
-this transaction), signs, verifies each delegation against the chain (struct hash, ECDSA signer,
-ERC-1271), saves them, and — if earlier delegations of the account, in any scope, are still valid — lists
-them and recommends revoking them in the same run (the account pays a tiny fee).
+Then it shows the account and a summary and asks for confirmation. If earlier delegations of the account are
+still valid — the ones being replaced, and, when the account is about to be upgraded, every one the upgrade
+would revive — it lists them and recommends revoking them first (the account pays a tiny fee; the agent
+covers it if the account can't). Then it upgrades the EOA if needed (the agent pays this transaction),
+signs, verifies each delegation against the chain (struct hash, ECDSA signer, ERC-1271) and saves them.
 
 `--scopes positions,create,gas` limits what is signed; `--no-gas` skips the refill. Limits can also be
 passed as flags (`--cap-positions 50 --cap-create 5 --expiry-days 30 --gas-amount 1 --gas-days 7`); the

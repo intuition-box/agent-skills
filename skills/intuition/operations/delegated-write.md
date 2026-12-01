@@ -40,10 +40,10 @@ node <skill>/delegation/run.mjs create-triples --chain <chain> --account <EOA> -
 
 Each command, in order:
 
-1. checks the agent's gas; below 0.05 TRUST it refills min(0.2, what the period allows) from the B3 `gas`
+1. runs the **authority gate** (`reference/delegation-authority.md`) — revoked / expired / tampered stop here;
+2. checks the agent's gas; below 0.05 TRUST it refills min(0.2, what the period allows) from the B3 `gas`
    delegation or the B2 gas budget (a transaction of its own, reported as `gasRefill`);
-2. pre-checks balances, the remaining cap, term existence (no duplicate creations) and previews;
-3. runs the **authority gate** (`reference/delegation-authority.md`);
+3. pre-checks balances, the remaining cap, term existence (no duplicate creations) and previews;
 4. simulates `redeemDelegations` from the agent and stops on any revert, with a decoded reason;
 5. sends, waits for the receipt, prints one JSON result (`status`, `tx`, `explorer`, `receiver`, or
    `termIds` / `created` / `creator` for creations).

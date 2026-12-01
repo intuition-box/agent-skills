@@ -21,7 +21,8 @@ import { publicClient } from "../core/client.js";
 import { chainFlag, fail, fmt, log, main, out, parseArgs, str } from "../core/cli.js";
 import { fromJson } from "../core/delegation.js";
 import { FRAMEWORK, resolveNetwork } from "../core/networks.js";
-import { agentWalletClient, userWalletClient, withUserWallet } from "../core/ows.js";
+import { withUserWallet } from "../core/ows.js";
+import { revokeFromAccount, stillValid } from "../core/revocation.js";
 import { listAccounts, loadHistory, type DelegationRecord } from "../core/store.js";
 import type { ScopeName } from "../core/scopes.js";
 
@@ -50,51 +51,12 @@ main(async () => {
 
   await withUserWallet(str(args, "wallet"), async (wallet) => {
     const account = wallet.address;
-    const { client: w } = userWalletClient(net, wallet);
 
-    const recs: DelegationRecord[] = scopes.flatMap((s) => loadHistory(net.chainId, account, s)).filter((r) => r.path === "b3");
-    if (!recs.length) fail("no_delegation", `no B3 delegations on record for ${account} on ${net.name}`);
-    // Fee sponsoring: revocations must come from the user's account (msg.sender == delegator). If it can't
-    // pay — e.g. the agent spent its balance — the agent sends it exactly what the revocations need.
-    const gasPrice = await client.getGasPrice();
-    const need = gasPrice * 2n * 150_000n * BigInt(recs.length);
-    const have = await client.getBalance({ address: account });
-    let sponsored: string | null = null;
-    if (have < need) {
-      const agentW = agentWalletClient(net);
-      const top = need - have;
-      if ((await client.getBalance({ address: agentW.address })) <= top)
-        fail("no_gas", `your account needs ${fmt(top)} TRUST more for the revocation fees and the agent can't cover it — send a little TRUST to ${account}, then run revoke again`);
-      log(`your account can't pay the fees: the agent sends it ${fmt(top)} TRUST first…`);
-      const h = await agentW.client.sendTransaction({ account: agentW.client.account!, chain: net.chain, to: account, value: top });
-      await client.waitForTransactionReceipt({ hash: h });
-      sponsored = fmt(top);
-    }
-    const results: Record<string, string> = {};
-    for (const r of recs) {
-      const key = `${r.scope}:${r.delegationHash.slice(0, 10)}`;
-      const disabled = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [r.delegationHash] });
-      if (disabled) {
-        results[key] = "already revoked";
-        continue;
-      }
-      log(`revoking ${key}…`);
-      try {
-        const hash = await w.writeContract({
-          account: w.account!,
-          chain: net.chain,
-          address: FRAMEWORK.delegationManager,
-          abi: delegationManagerAbi,
-          functionName: "disableDelegation",
-          args: [fromJson(r.delegation)],
-        });
-        const rc = await client.waitForTransactionReceipt({ hash });
-        results[key] = rc.status === "success" ? `revoked ${net.explorer}/tx/${hash}` : `FAILED ${hash}`;
-      } catch (e: any) {
-        results[key] = `FAILED: ${e?.shortMessage ?? e?.message ?? e}`;
-      }
-    }
-    const failed = Object.values(results).some((v) => v.startsWith("FAILED"));
+    const all: DelegationRecord[] = scopes.flatMap((sc) => loadHistory(net.chainId, account, sc)).filter((r) => r.path === "b3");
+    if (!all.length) fail("no_delegation", `no B3 delegations on record for ${account} on ${net.name}`);
+    const valid = await stillValid(client, all);
+    if (!valid.length) return out({ status: "ok", chain: net.name, account, results: {}, note: "nothing to revoke — every delegation on record is already revoked or expired" });
+    const { results, sponsored, failed } = await revokeFromAccount(client, net, wallet, valid);
     out({
       status: failed ? "partial" : "ok",
       chain: net.name,
