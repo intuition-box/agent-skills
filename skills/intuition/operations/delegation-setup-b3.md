@@ -58,11 +58,19 @@ It asks, in order:
 | Recurring gas refill | proposed: 1 TRUST / 7 days | lets the agent top up its own gas, paid only to itself |
 | Private key | hidden | imported into a temporary vault, deleted at the end |
 
-Then it shows the account and a summary and asks for confirmation. If earlier delegations of the account are
-still valid — the ones being replaced, and, when the account is about to be upgraded, every one the upgrade
-would revive — it lists them and recommends revoking them first (the account pays a tiny fee; the agent
-covers it if the account can't). Then it upgrades the EOA if needed (the agent pays this transaction),
-signs, verifies each delegation against the chain (struct hash, ECDSA signer, ERC-1271) and saves them.
+Then it shows the account and a summary and asks for confirmation. It checks first that the whole run can
+complete (account kind, agent gas) — nothing is revoked or sent otherwise. If earlier delegations of the
+account are still valid, it lists them and recommends revoking them (the account pays a tiny fee; the agent
+covers it if the account can't):
+
+- the ones being replaced are revoked **after** the new ones are saved, so there's no gap;
+- when the account is about to be upgraded (its 7702 code was cleared, e.g. by a wallet), every delegation
+  the upgrade would revive is revoked **before** the upgrade; if any of those revocations fails, the
+  account is not upgraded (`revoke_incomplete`).
+
+It upgrades the EOA if needed (the agent pays this transaction), signs, verifies each delegation against
+the chain (struct hash, ECDSA signer, ERC-1271) and saves them. `scopesNowWithoutDelegation` in the output
+lists scopes whose only delegation was revoked — sign them again if the user still wants them.
 
 `--scopes positions,create,gas` limits what is signed; `--no-gas` skips the refill. Limits can also be
 passed as flags (`--cap-positions 50 --cap-create 5 --expiry-days 30 --gas-amount 1 --gas-days 7`); the

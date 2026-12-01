@@ -27,7 +27,13 @@ export async function stillValid(client: PublicClient, recs: DelegationRecord[])
  * it exactly what is needed (it never sends the revocations itself). Each revocation is attempted
  * independently; failures are reported, not thrown.
  */
-export async function revokeFromAccount(client: PublicClient, net: Network, wallet: UserWallet, recs: DelegationRecord[]) {
+export async function revokeFromAccount(
+  client: PublicClient,
+  net: Network,
+  wallet: UserWallet,
+  recs: DelegationRecord[],
+  opts: { reserveAgentWei?: bigint; noGasNext?: string } = {},
+) {
   const results: Record<string, string> = {};
   if (!recs.length) return { results, sponsored: null as string | null, failed: false };
 
@@ -38,13 +44,15 @@ export async function revokeFromAccount(client: PublicClient, net: Network, wall
     const top = need - have;
     try {
       const agentW = agentWalletClient(net);
-      if ((await client.getBalance({ address: agentW.address })) <= top) throw new Error("agent balance too low");
+      // Keep what the agent still needs afterwards (e.g. the upgrade it pays next) plus this transfer's fee.
+      const reserve = (opts.reserveAgentWei ?? 0n) + (await client.getGasPrice()) * 2n * 21_000n;
+      if ((await client.getBalance({ address: agentW.address })) < top + reserve) throw new Error("agent balance too low");
       log(`your account can't pay the revocation fees: the agent sends it ${fmt(top)} TRUST first…`);
       const h = await agentW.client.sendTransaction({ account: agentW.client.account!, chain: net.chain, to: wallet.address, value: top });
       await client.waitForTransactionReceipt({ hash: h });
       sponsored = fmt(top);
     } catch (e: any) {
-      fail("no_gas", `your account needs ${fmt(top)} TRUST more for the revocation fees and the agent couldn't cover it (${e?.shortMessage ?? e?.message ?? e}) — send a little TRUST to ${wallet.address}, then run revoke`);
+      fail("no_gas", `your account needs ${fmt(top)} TRUST more for the revocation fees and the agent couldn't cover it (${e?.shortMessage ?? e?.message ?? e}) — send a little TRUST to ${wallet.address}, then ${opts.noGasNext ?? "run revoke again"}`);
     }
   }
 

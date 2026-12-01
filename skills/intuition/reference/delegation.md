@@ -244,6 +244,7 @@ The agent cannot revoke on the user's behalf, by design.
 | `missing_argument`, `bad_argument`, `bad_command` | wrong invocation | fix the call |
 | `needs_terminal`, `cancelled`, `bad_key` | B3 signing must be run by the user in a terminal | give the user the command |
 | `verify_failed`, `upgrade_failed`, `upgrade_reverted`, `account_delegated_elsewhere`, `not_an_eoa` | B3 setup refused | read `reason`; B2 for contract accounts |
+| `revoke_incomplete` | `sign-eoa` couldn't revoke every delegation an upgrade would revive, so it didn't upgrade | read `results`; run `sign-eoa` again |
 | `no_gas` | neither the account nor the agent can pay the revocation fees | the user sends a little TRUST to their account, then `revoke` again |
 | `status: "partial"` (from `revoke`) | some revocations failed | read `results`; run `revoke` again |
 | `no_agent`, `install_failed`, `node_too_old` | environment | `provision-agent`; network access; Node ≥ 20.6 |

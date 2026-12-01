@@ -160,6 +160,16 @@ if (!LIVE) {
   check("re-upgrade lists and revokes revived delegations, current ones of other scopes included", revive.status === "ok" && revive.upgrade?.upgraded === true && revive.revokedPrevious?.length >= 1 && revive.previousStillValid === 0, revive);
   const revived = run(env, "create-atoms", "--account", user, "--atom", label + "-revived", "--dry-run");
   check("the revived create delegation is revoked", revived.status === "error" && revived.code === "authority_revoked", revived);
+  check("the output names the scopes left without a delegation", revive.scopesNowWithoutDelegation?.includes("create"), revive);
+
+  // preflight: an account delegated (7702) to another contract is refused BEFORE anything is revoked
+  const before = run(env, "status");
+  await f.client.request({ method: "anvil_setCode" as any, params: [user, "0xef0100" + "11".repeat(20)] as any });
+  const other = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "1", "--expiry-days", "30", "--no-gas", "--yes", "--revoke-previous");
+  check("7702-delegated-elsewhere account is refused", other.status === "error" && other.code === "account_delegated_elsewhere", other);
+  await f.client.request({ method: "anvil_setCode" as any, params: [user, "0xef0100" + FRAMEWORK.eip7702StatelessDeleGatorImpl.slice(2)] as any });
+  const after2 = run(env, "status");
+  check("…and nothing was revoked", JSON.stringify(after2.accounts?.[0]?.delegations?.positions?.state) === JSON.stringify(before.accounts?.[0]?.delegations?.positions?.state), { before: before.accounts?.[0]?.delegations, after: after2.accounts?.[0]?.delegations });
 }
 const st2 = run(env, "status");
 check("status: no older delegation still valid", Object.values(st2.accounts?.[0]?.delegations ?? {}).every((d: any) => d.olderStillValid === 0), st2.accounts?.[0]?.delegations);
