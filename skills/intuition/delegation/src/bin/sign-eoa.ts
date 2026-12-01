@@ -74,8 +74,10 @@ async function confirmUnlimited(label: string, cap: bigint | null, interactive: 
   if (!(await confirm("  Keep it unlimited?"))) fail("cancelled", "nothing was signed — run again and enter a limit");
 }
 
-/** Upper bound the agent pays for the 7702 upgrade transaction. */
-const upgradeFee = async (net: Network) => (await publicClient(net).getGasPrice()) * 2n * 120_000n;
+/** Gas limit of the 7702 upgrade transaction; the same bound is used for the preflight and the reserve. */
+const UPGRADE_GAS = 240_000n;
+/** Upper bound the agent pays for the upgrade (2× current gas price for drift). */
+const upgradeFee = async (net: Network) => (await publicClient(net).getGasPrice()) * 2n * UPGRADE_GAS;
 
 /**
  * Everything that could stop the run, checked before anything is revoked or sent: account kind and the
@@ -96,7 +98,10 @@ async function preflight(net: Network, account: Address): Promise<boolean> {
 
 async function upgradeIfNeeded(net: Network, wallet: UserWallet, account: Address) {
   const client = publicClient(net);
-  if ((await accountKind(client, account)) === "7702-delegator") return { upgraded: false, tx: null };
+  const kind = await accountKind(client, account);
+  if (kind === "7702-delegator") return { upgraded: false, tx: null };
+  // Re-check right before upgrading: the account may have changed since the preflight.
+  if (kind !== "eoa") fail("account_changed", `${account} is now "${kind}" — not overwriting it`);
   const agent = agentWalletClient(net);
 
   const nonce = await client.getTransactionCount({ address: account });
@@ -107,7 +112,8 @@ async function upgradeIfNeeded(net: Network, wallet: UserWallet, account: Addres
   const est = await client
     .estimateGas({ account: agent.address, to: agent.address, value: 0n, authorizationList } as any)
     .catch(() => 60_000n);
-  const gas = (est > 46_000n ? est : 46_000n) * 2n;
+  const doubled = (est > 46_000n ? est : 46_000n) * 2n;
+  const gas = doubled < UPGRADE_GAS ? doubled : UPGRADE_GAS; // never above what the preflight reserved
   const hash = await agent.client.sendTransaction({
     account: agent.client.account!,
     chain: net.chain,
@@ -247,7 +253,10 @@ main(async () => {
     if (doRevoke && willUpgrade) {
       const failedAny = await revokeEarlier(await upgradeFee(net), "run sign-eoa again (nothing was upgraded or signed)");
       if (failedAny)
-        fail("revoke_incomplete", "some earlier permissions could not be revoked, so the account was NOT upgraded (that would revive them). Run sign-eoa again.", { results: revokeResults });
+        fail("revoke_incomplete", "some earlier permissions could not be revoked, so the account was NOT upgraded (that would revive them). Run sign-eoa again.", {
+          results: revokeResults,
+          revokedPrevious,
+        });
     }
 
     // 3. EIP-7702 upgrade --------------------------------------------------------------------
@@ -305,9 +314,13 @@ main(async () => {
       }
     }
 
-    const scopesNowWithoutDelegation = [...currentOther.entries()]
-      .filter(([h]) => revokedPrevious.some((x) => x.toLowerCase() === h))
-      .map(([, sc]) => sc);
+    // From on-chain state, so scopes revoked by an earlier, aborted run are reported too.
+    const scopesNowWithoutDelegation: string[] = [];
+    for (const sc of ["positions", "create", "gas"] as const) {
+      if (resigned.has(sc)) continue;
+      const cur = loadDelegation(net.chainId, account, sc);
+      if (cur && (await stillValid(client, [cur])).length === 0) scopesNowWithoutDelegation.push(sc);
+    }
     if (scopesNowWithoutDelegation.length) log(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")} — run sign-eoa --scopes ${scopesNowWithoutDelegation.join(",")} to grant it again.`);
     log(wallet.ephemeral ? "\nDone. Your key was only held in a temporary vault, now deleted.\n" : "\nDone.\n");
     out({
