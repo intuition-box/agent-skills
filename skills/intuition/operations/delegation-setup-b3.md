@@ -41,6 +41,10 @@ session chain is 0, ask the user to send it a little TRUST (≈ 0.1).
 First explain, in a few plain sentences, what the agent will be able to do and what stays at risk
 (`reference/delegation.md` → "What the limits guarantee — and what they don't").
 
+**The setup comes first and stands alone: don't look up anything about the user's request while setting
+up** — no atom or claim search, no cost lookup, no transaction preparation — until step 6 is done. Use
+the fixed options below; they don't depend on the request.
+
 Then guide the user through the settings **one interactive question at a time**: each question is its own
 `AskUserQuestion` call (the same picker used for the network choice) with the options below — recommended
 option first, labelled "(Recommended)"; the picker adds "Other" for a custom amount. Wait for the answer,
@@ -50,9 +54,9 @@ message. Ask in this order:
 
 | # | Question | Suggested options | Flag |
 |---|---|---|---|
-| 1 | Which permissions: deposit/withdraw, create, or both — say which ones the current request needs | both (if the request needs both) · deposit/withdraw only · create only | `--scopes` |
-| 2 | Max total TRUST the agent may deposit | a sensible amount for their request (e.g. 5) · a larger one · "unlimited" (then confirm explicitly) — **no default** | `--cap-positions` |
-| 3 | Max total TRUST it may spend creating atoms/claims (mention what the current request costs) | the request's cost with some room (e.g. 1) · larger · "unlimited" (confirm) — **no default** | `--cap-create` |
+| 1 | Which permissions | deposit/withdraw and create (Recommended) · deposit/withdraw only · create only | `--scopes` |
+| 2 | Max total TRUST the agent may deposit | 5 TRUST · 20 TRUST · 100 TRUST · unlimited (then confirm explicitly) — **no option pre-selected as recommended**; "Other" for any amount | `--cap-positions` |
+| 3 | Max total TRUST it may spend creating atoms and claims | 1 TRUST · 5 TRUST · 20 TRUST · unlimited (confirm) — no recommended option; "Other" for any amount | `--cap-create` |
 | 4 | When the permissions expire | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
 | 5 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
 

@@ -29,7 +29,8 @@ signing question together if you can. Then:
    say you'll act under it.
 2. Otherwise ask whether the user wants you to act on their behalf (within limits they set) or to sign
    each transaction themselves — see "Who signs" under Path B.
-3. If they want you to act for them, run the setup (`operations/delegation-setup-b2.md` or `-b3.md`) now.
+3. If they want you to act for them, run the setup (`operations/delegation-setup-b2.md` or `-b3.md`) now,
+   to the end — without looking up anything about the request (atoms, claims, costs) in the meantime.
 
 Only then plan the write itself.
 
