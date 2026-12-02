@@ -4,9 +4,9 @@ For users comfortable with a terminal. The user's EOA is upgraded in place with 
 `EIP7702StatelessDeleGator`, then signs scoped delegations to the agent. The agent then acts **as the
 user's EOA**: deposits, withdrawals and creations are the user's own.
 
-You (the agent) run everything and collect every setting in the conversation. The user does only three
-things in their own terminal: **import** their key into OWS, tell you when it's done, and **delete** it
-afterwards. The key never passes through the conversation. See `reference/delegation.md` for scopes,
+You (the agent) collect every setting in the conversation and prepare each command. The user does three
+things in their own terminal: **import** their key into OWS, **sign** — after reading what the permissions
+allow — and **delete** the key afterwards. The key never passes through the conversation. See `reference/delegation.md` for scopes,
 guarantees and residual risks.
 
 **Requires:** the agent runs on the user's own computer (`detect-host` not `remote`), Node ≥ 20.6, the
@@ -92,31 +92,43 @@ node <skill>/delegation/run.mjs status --chain <chain> --account <address>
 If it has active ones, ask one more question: re-signing doesn't cancel them — revoke them in the same run
 (`--revoke-previous`, recommended)?
 
-## Step 4: the agent signs
+## Step 4: the user signs (their terminal)
+
+**You never sign the delegations yourself.** Build the command from the user's answers and give it to them
+to paste in their terminal — with `<skill>` replaced by the real path:
 
 ```bash
 node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing \
   --cap-positions <X|unlimited> --cap-create <Y|unlimited> --expiry-days <N|none> \
-  (--gas-amount <G> --gas-days <D> | --no-gas) --yes [--revoke-previous]
+  (--gas-amount <G> --gas-days <D> | --no-gas) [--scopes …] [--revoke-previous]
 ```
 
-It checks first that the whole run can complete (account kind, agent gas) — nothing is revoked or sent
-otherwise. With `--revoke-previous`, earlier still-valid delegations are revoked: after the new ones are
-saved if no upgrade is needed (no gap), or before the upgrade if the account's 7702 code was cleared (the
-upgrade would revive them; on any failure it stops before upgrading: `revoke_incomplete`). The agent pays
-the upgrade; it covers the revocation fees if the account can't. Each delegation is verified against the
-chain (struct hash, ECDSA signer, ERC-1271) and saved.
+Tell them what they'll see: the command builds the permissions, then shows them **decoded from the exact
+data to be signed** (what the agent may call, that everything is locked to their wallet, the spending
+limits, the gas refill, the expiry) and runs a safety check that refuses anything not locked to their
+wallet. They sign only by typing `yes`. If what they see doesn't match what they chose, they type
+anything else and nothing is signed. (The command refuses to run without a terminal, so it can't be run
+for them.)
 
-Read the result back to the user: account, scopes, caps, expiry, gas refill, `upgrade.tx` if any,
-`previousStillValid`, and `scopesNowWithoutDelegation` (scopes whose only delegation is no longer valid —
-offer to sign them again).
+Before signing it also checks that the whole run can complete (account kind, agent gas) — nothing is
+revoked or sent otherwise. With `--revoke-previous`, earlier still-valid delegations are revoked: after the
+new ones are saved if no upgrade is needed (no gap), or before the upgrade if the account's 7702 code was
+cleared (the upgrade would revive them; on any failure it stops before upgrading: `revoke_incomplete`).
+The agent's wallet pays the upgrade and covers the revocation fees if the account can't. Each delegation
+is verified against the chain (struct hash, ECDSA signer, ERC-1271) and saved.
+
+When they say it's done, check the result with `status` (step 6) rather than relying on what they paste.
+If they paste the JSON result, read it back to them: account, scopes, caps, expiry, gas refill,
+`upgrade.tx` if any, `previousStillValid`, and `scopesNowWithoutDelegation` (scopes whose only delegation is
+no longer valid — offer to sign them again).
 
 Refusals: `account_delegated_elsewhere` (the EOA already delegates to another contract — use B2),
-`not_an_eoa` (use B2), `agent_no_gas`, `missing_argument` (a limit wasn't passed).
+`not_an_eoa` (use B2), `agent_no_gas`, `missing_argument` (a limit wasn't passed), `unsafe_delegation`
+(the safety check failed — report it, don't work around it), `cancelled` (the user didn't type yes).
 
 ## Step 5: the user deletes the key from OWS (their terminal)
 
-Right after step 4 — even if it failed — give them:
+Right after step 4 — even if it failed or they cancelled — give them:
 
 ```bash
 ows wallet delete --wallet intuition-signing --confirm

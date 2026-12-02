@@ -19,6 +19,7 @@ import { FRAMEWORK, NETWORKS, resolveNetwork } from "../src/core/networks.js";
 import { POSITION_METHODS, buildScope, caveat } from "../src/core/scopes.js";
 import { decodePermissionContext } from "../src/core/verify.js";
 import { explainRevert } from "../src/core/errors.js";
+import { describeDelegation } from "../src/core/describe.js";
 import { ROOT } from "./harness.js";
 
 const USER = "0x1111111111111111111111111111111111111111" as Address;
@@ -117,4 +118,24 @@ test("detect-host recommends but never hides a path", () => {
   const b3 = remote.options.find((o: any) => o.path === "b3");
   assert.equal(b3.worksHere, false);
   assert.match(b3.howToMeet, /machine you control/);
+});
+
+test("the pre-signing description is decoded from the caveats and flags anything unsafe", () => {
+  const ctx = { account: USER, agent: AGENT, multiVault: MV };
+  const mk = (caveats: any[]): Delegation => ({ delegate: AGENT, delegator: USER, authority: FRAMEWORK.rootAuthority, caveats, salt: 1n, signature: "0x" });
+  const pos = buildScope("positions", "b3", { account: USER, multiVault: MV, capWei: parseEther("5"), expiresAt: NOW + 86400, now: NOW });
+  const ok = describeDelegation(mk(pos.caveats), ctx);
+  assert.deepEqual(ok.problems, []);
+  assert.ok(ok.lines.some((l) => /only go to YOUR wallet/.test(l)));
+  assert.ok(ok.lines.some((l) => /at most 5 TRUST/.test(l)));
+  const gas = buildScope("gas", "b3", { account: USER, multiVault: MV, capWei: null, expiresAt: null, agent: AGENT, gasPeriodAmountWei: parseEther("1"), gasPeriodSeconds: 604800, now: NOW });
+  assert.deepEqual(describeDelegation(mk(gas.caveats), ctx).problems, []);
+  // unsafe variants
+  const noPin = pos.caveats.filter((c) => c.enforcer !== FRAMEWORK.enforcers.allowedCalldata);
+  assert.match(describeDelegation(mk(noPin), ctx).problems.join(), /NOT locked to your wallet/);
+  const pinOther = buildScope("positions", "b3", { account: AGENT, multiVault: MV, capWei: null, expiresAt: null, now: NOW }).caveats;
+  assert.match(describeDelegation(mk(pinOther), ctx).problems.join(), /not your wallet/);
+  assert.match(describeDelegation(mk([]), ctx).problems.join(), /NO restrictions/);
+  assert.match(describeDelegation(mk([caveat.allowedTargets([USER])]), ctx).problems.join(), /lets the agent call or pay/);
+  assert.match(describeDelegation({ ...mk(pos.caveats), delegate: USER }, ctx).problems.join(), /not to the agent/);
 });

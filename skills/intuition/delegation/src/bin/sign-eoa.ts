@@ -1,13 +1,15 @@
 /**
  * B3 setup — the user's own EOA acts as delegator after an EIP-7702 upgrade.
  *
- * Default flow (operations/delegation-setup-b3.md): the agent collects the limits in the conversation;
- * the user imports their key into OWS themselves, in their own terminal (silent `read` + `ows wallet
- * import`); the agent runs this command with `--wallet <name> --yes` and the limits as flags; then guides
- * the user to `ows wallet delete`. The key never passes through the conversation.
+ * Default flow (operations/delegation-setup-b3.md): the agent collects the limits in the conversation and
+ * builds this command; the user imports their key into OWS (`ows wallet import`), then runs it in their
+ * own terminal. It shows the permissions decoded from the exact data to be signed, runs a safety check
+ * (everything locked to the user's wallet, only the capped gas refill paid to the agent), and signs only
+ * after the user types "yes". Then the user deletes the key (`ows wallet delete`). It refuses to run
+ * without a terminal; `--yes` works only with INTUITION_UNATTENDED_SIGNING=1, for automated tests.
  *
  *   node <skill>/delegation/run.mjs sign-eoa --chain mainnet --wallet intuition-signing \
- *     --cap-positions 5 --cap-create 1 --expiry-days 30 --gas-amount 1 --gas-days 7 --yes [--revoke-previous]
+ *     --cap-positions 5 --cap-create 1 --expiry-days 30 --gas-amount 1 --gas-days 7 [--revoke-previous]
  *
  * Fallback when the OWS CLI can't be installed: run without --wallet in a terminal; the command asks for
  * the limits and reads the key at a hidden prompt into a temporary encrypted vault deleted at the end.
@@ -25,7 +27,7 @@
  *   --expiry-days <n|none>                default 30
  *   --gas-amount <TRUST> --gas-days <n>   recurring refill of the agent's gas (proposed: 1 TRUST / 7 days)
  *   --no-gas                              no refill
- *   --yes                                 non-interactive (with --wallet): every limit must be a flag
+ *   --yes                                 tests only (needs INTUITION_UNATTENDED_SIGNING=1 and --wallet)
  *   --revoke-previous                     revoke earlier still-valid delegations of this account
  */
 import type { Address } from "viem";
@@ -38,6 +40,7 @@ import { revokeFromAccount, stillValid } from "../core/revocation.js";
 import { DEFAULTS, buildScope, type ScopeName } from "../core/scopes.js";
 import { loadAgentConfig, loadDelegation, loadHistory, saveDelegation, type DelegationRecord } from "../core/store.js";
 import { checkSignedDelegation } from "../core/verify.js";
+import { describeDelegation } from "../core/describe.js";
 
 const DAY = 86_400;
 
@@ -135,9 +138,14 @@ main(async () => {
   const args = parseArgs();
   const net = resolveNetwork(chainFlag(args, true));
   const walletFlag = str(args, "wallet");
-  if (bool(args, "yes") && !walletFlag) fail("bad_argument", "--yes needs --wallet; the default flow is interactive and asks for your key itself");
-  const interactive = !bool(args, "yes");
-  if (interactive && !isTty()) fail("needs_terminal", "run this in your own terminal: it asks for your limits and your private key");
+  // Signing is the user's act: they run this in their own terminal, read what they're about to sign, and
+  // type "yes". --yes (no confirmation) exists only for automated tests and needs an explicit env switch.
+  const unattended = bool(args, "yes") && process.env.INTUITION_UNATTENDED_SIGNING === "1";
+  if (bool(args, "yes") && !unattended)
+    fail("needs_terminal", "signing needs your confirmation: run this command yourself in your terminal, without --yes");
+  if (unattended && !walletFlag) fail("bad_argument", "--yes needs --wallet");
+  const interactive = !unattended;
+  if (interactive && !isTty()) fail("needs_terminal", "run this command yourself in your terminal: it shows what you are about to sign and asks you to confirm");
   const client = publicClient(net);
 
   const agentCfg = loadAgentConfig();
@@ -197,22 +205,43 @@ main(async () => {
   if (scopes.includes("gas") && (!Number.isInteger(gasDays) || gasDays <= 0 || gasDays > 365)) fail("bad_argument", "gas period must be a whole number of days, 1–365");
   if (scopes.includes("gas") && gasAmount === 0n) fail("bad_argument", "gas amount must be greater than 0");
 
-  const summary = {
-    chain: net.name,
-    agent,
-    scopes,
-    capPositions: !scopes.includes("positions") ? "—" : capPositions === null ? "UNLIMITED" : `${fmt(capPositions)} TRUST`,
-    capCreate: !scopes.includes("create") ? "—" : capCreate === null ? "UNLIMITED" : `${fmt(capCreate)} TRUST`,
-    expires: expiresAt === null ? "never (only revoking stops it)" : new Date(expiresAt * 1000).toISOString(),
-    gasRefill: scopes.includes("gas") ? `${fmt(gasAmount!)} TRUST every ${gasDays} days, only to the agent` : "none (manual top-up)",
-  };
-  log("\nYou are about to sign:\n" + JSON.stringify(summary, null, 2) + "\n");
-
   await withUserWallet(walletFlag, async (wallet) => {
     const account = wallet.address;
     if (account.toLowerCase() === agent.toLowerCase()) fail("bad_argument", "your wallet cannot be the agent's wallet");
-    log(`Your account: ${account}`);
-    if (interactive && !(await confirm("Sign these permissions for this account?"))) fail("cancelled", "nothing was signed");
+
+    // What exactly will be signed: build the delegations now, then describe them from their caveats
+    // (not from the flags) and refuse anything unsafe. Signed later, unchanged.
+    const toSign = new Map<ScopeName, { d: Delegation; scopeSummary: ReturnType<typeof buildScope>["summary"] }>();
+    for (const scope of scopes) {
+      const { caveats, summary: scopeSummary } = buildScope(scope, "b3", {
+        account,
+        multiVault: net.multiVault,
+        capWei: scope === "positions" ? capPositions : scope === "create" ? capCreate : null,
+        expiresAt,
+        agent,
+        gasPeriodAmountWei: gasAmount ?? undefined,
+        gasPeriodSeconds: gasDays * DAY,
+        now: chainNow,
+      });
+      toSign.set(scope, { d: { delegate: agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" }, scopeSummary });
+    }
+    const titles: Record<ScopeName, string> = { positions: "Deposit and withdraw", create: "Create atoms and claims", gas: "Gas refill" };
+    log(`\n══ You are about to sign ${toSign.size} permission(s) on Intuition ${net.name} ══`);
+    log(`Your wallet: ${account}`);
+    log(`Agent:       ${agent}  (the only one who can use them)\n`);
+    const problems: string[] = [];
+    for (const [scope, { d }] of toSign) {
+      const desc = describeDelegation(d, { account, agent, multiVault: net.multiVault });
+      log(`• ${titles[scope]}`);
+      for (const l of desc.lines) log(`    ${l}`);
+      for (const p of desc.problems) problems.push(`${titles[scope]}: ${p}`);
+    }
+    if (problems.length) fail("unsafe_delegation", `refusing to sign — ${problems.join("; ")}`);
+    log("\n  Safety check ✓  Nothing here lets the agent send your TRUST anywhere except your own positions");
+    log("                  (and, if enabled, the capped gas refill to the agent's wallet).");
+    log("  You can revoke at any time. These permissions were decoded from the exact data you will sign.\n");
+    if (interactive && (await ask("Type yes to sign them, anything else to cancel:")).trim().toLowerCase() !== "yes")
+      fail("cancelled", "nothing was signed");
 
     // 1. Preflight: nothing is revoked or sent unless the whole run can complete. --------------
     const willUpgrade = await preflight(net, account);
@@ -269,18 +298,7 @@ main(async () => {
 
     // 4. Sign + verify + save -----------------------------------------------------------------
     const saved: Record<string, unknown> = {};
-    for (const scope of scopes) {
-      const { caveats, summary: scopeSummary } = buildScope(scope, "b3", {
-        account,
-        multiVault: net.multiVault,
-        capWei: scope === "positions" ? capPositions : scope === "create" ? capCreate : null,
-        expiresAt,
-        agent,
-        gasPeriodAmountWei: gasAmount ?? undefined,
-        gasPeriodSeconds: gasDays * DAY,
-        now: chainNow,
-      });
-      const d: Delegation = { delegate: agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" };
+    for (const [scope, { d, scopeSummary }] of toSign) {
       d.signature = signTypedDataJson(wallet, net, delegationTypedDataJson(d, net.chainId));
       const v = await checkSignedDelegation(client, net, d);
       if (!v.hashMatchesChain) fail("verify_failed", `${scope}: local struct hash differs from DelegationManager.getDelegationHash`);

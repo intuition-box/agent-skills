@@ -87,8 +87,8 @@ answer, or the setup can't work where you run). Never act on the user's behalf w
    options with the recommended one first:
    - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
    - **B3 — the user's own wallet, upgraded via EIP-7702 with OWS** (terminal; you collect the settings in
-     the chat, the user imports their key into OWS themselves, you sign, they delete it — the key never
-     enters the chat). Ask whether they know OWS; if not, link https://openwallet.sh:
+     the chat and prepare the commands; the user imports their key into OWS, signs after reading the
+     decoded permissions, then deletes the key — the key never enters the chat and you never sign for them). Ask whether they know OWS; if not, link https://openwallet.sh:
      `operations/delegation-setup-b3.md`
    - **B1** stays available.
    For an option that can't work where you run (`worksHere: false`), state its requirement and how to meet

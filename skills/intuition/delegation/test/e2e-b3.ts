@@ -64,6 +64,8 @@ check("re-signing on an upgraded EOA skips the upgrade", again.status === "ok" &
 check("re-signing reports the replaced delegation as still valid", again.previousStillValid === 1, again);
 const noCap = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--expiry-days", "30", "--no-gas", "--yes");
 check("non-interactive signing without an explicit cap is refused", noCap.status === "error" && noCap.code === "missing_argument", noCap);
+const noConsent = run({ ...env, INTUITION_UNATTENDED_SIGNING: "" }, "sign-eoa", "--wallet", "sign-me", "--cap-positions", "1", "--cap-create", "1", "--no-gas", "--yes");
+check("sign-eoa refuses to sign without the user's typed confirmation", noConsent.status === "error" && noConsent.code === "needs_terminal", noConsent);
 const noKey = run(env, "sign-eoa", "--cap-positions", "1", "--cap-create", "1");
 check("signing without --wallet outside a terminal is refused (key is only read from a TTY)", noKey.status === "error" && noKey.code === "needs_terminal", noKey);
 // restore a capped positions delegation, revoking the two it replaces

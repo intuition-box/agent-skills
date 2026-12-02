@@ -20,6 +20,7 @@ export function isolatedEnv(extra: Record<string, string> = {}) {
     INTUITION_HOME: join(base, "home"),
     INTUITION_AGENT_WALLET: "e2e-agent",
     INTUITION_DELEGATION_DEV: "1",
+    INTUITION_UNATTENDED_SIGNING: "1", // tests only: lets sign-eoa run with --yes
     ...extra,
   } as Record<string, string>;
 }

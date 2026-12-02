@@ -64,7 +64,7 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); needed for B3 (the user imports their key with it), not for B2 |
 | `provision-agent [--name …]` | agent | create or reuse the agent's OWS wallet, print its address and balances |
 | `wallet-check --wallet W [--address A]` | agent | B3: is the user's key imported in OWS under W, and does it match their address (after import: present; after delete: absent) |
-| `sign-eoa --chain C --wallet W … --yes` | agent, after the user imported their key | B3: 7702 upgrade if needed, sign `positions` / `create` / `gas` with the limits collected in the conversation |
+| `sign-eoa --chain C --wallet W …` | **the user, in their terminal** (the agent builds the command) | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
 | `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
@@ -255,6 +255,7 @@ The agent cannot revoke on the user's behalf, by design.
 | `missing_argument`, `bad_argument`, `bad_command` | wrong invocation | fix the call |
 | `needs_terminal`, `cancelled`, `bad_key` | B3 signing must be run by the user in a terminal | give the user the command |
 | `verify_failed`, `upgrade_failed`, `upgrade_reverted`, `account_delegated_elsewhere`, `not_an_eoa` | B3 setup refused | read `reason`; B2 for contract accounts |
+| `unsafe_delegation` | the pre-signing safety check found a permission not locked to the user's wallet | report it; never work around it |
 | `revoke_incomplete` | `sign-eoa` couldn't revoke every delegation an upgrade would revive, so it didn't upgrade | read `results`; run `sign-eoa` again |
 | `no_gas` | neither the account nor the agent can pay the revocation fees | the user sends a little TRUST to their account, then re-runs the command that failed (`revoke` or `sign-eoa`, as the message says) |
 | `account_changed` | the account's code changed between the checks and the upgrade | re-run `sign-eoa`; nothing was upgraded |
