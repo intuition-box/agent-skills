@@ -20,7 +20,7 @@
 import type { Address } from "viem";
 import { delegationManagerAbi } from "../core/abi.js";
 import { publicClient } from "../core/client.js";
-import { chainFlag, fail, fmt, log, main, out, parseArgs, str } from "../core/cli.js";
+import { chainFlag, fail, fmt, log, main, out, parseArgs, say, speakToHumans, str } from "../core/cli.js";
 import { fromJson } from "../core/delegation.js";
 import { FRAMEWORK, resolveNetwork } from "../core/networks.js";
 import { withUserWallet } from "../core/ows.js";
@@ -29,6 +29,7 @@ import { listAccounts, loadHistory, type DelegationRecord } from "../core/store.
 import type { ScopeName } from "../core/scopes.js";
 
 main(async () => {
+  const human = speakToHumans();
   const args = parseArgs();
   const net = resolveNetwork(chainFlag(args, true));
   const client = publicClient(net);
@@ -57,8 +58,19 @@ main(async () => {
     const all: DelegationRecord[] = scopes.flatMap((sc) => loadHistory(net.chainId, account, sc)).filter((r) => r.path === "b3");
     if (!all.length) fail("no_delegation", `no permissions for your own wallet on record for ${account} on ${net.name}`);
     const valid = await stillValid(client, all);
-    if (!valid.length) return out({ status: "ok", chain: net.name, account, results: {}, note: "nothing to revoke — every delegation on record is already revoked or expired" });
+    if (!valid.length) {
+      if (human) return say(`\n✓ Nothing to revoke: every permission on record for ${account} is already revoked or expired.`);
+      return out({ status: "ok", chain: net.name, account, results: {}, note: "nothing to revoke — every delegation on record is already revoked or expired" });
+    }
     const { results, sponsored, failed } = await revokeFromAccount(client, net, wallet, valid);
+    if (human) {
+      const ok = Object.values(results).filter((v) => v.startsWith("revoked")).length;
+      say(`\n${failed ? "⚠" : "✓"} Revoked ${ok} of ${valid.length} permission(s) for ${account} on Intuition ${net.name}.`);
+      for (const [k, v] of Object.entries(results)) if (!v.startsWith("revoked")) say(`  ${k}: ${v}`);
+      if (sponsored) say(`  The agent paid ${sponsored} TRUST of fees for you.`);
+      say(failed ? "  Run it again to retry the failed ones." : "  Back in the chat, tell your agent it's done.");
+      return;
+    }
     out({
       status: failed ? "partial" : "ok",
       chain: net.name,

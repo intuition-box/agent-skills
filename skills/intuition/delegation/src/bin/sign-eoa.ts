@@ -35,7 +35,9 @@ import { formatEther, type Address } from "viem";
 import { presets, readCosts } from "../core/presets.js";
 import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
 import { accountKind, assertDomain, publicClient } from "../core/client.js";
-import { ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
+import { basename, dirname } from "node:path";
+import { homedir } from "node:os";
+import { say, speakToHumans, ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
 import { delegationHash, delegationTypedDataJson, fromJson, permissionContext, randomSalt, splitSignature, toJson, type Delegation } from "../core/delegation.js";
 import { agentWalletClient, signAuthorization, signTypedDataJson, withUserWallet, type UserWallet } from "../core/ows.js";
 import { revokeFromAccount, stillValid } from "../core/revocation.js";
@@ -137,6 +139,7 @@ async function upgradeIfNeeded(net: Network, wallet: UserWallet, account: Addres
 }
 
 main(async () => {
+  const human = speakToHumans();
   const args = parseArgs();
   const net = resolveNetwork(chainFlag(args, true));
   const walletFlag = str(args, "wallet");
@@ -356,6 +359,18 @@ main(async () => {
     }
     if (scopesNowWithoutDelegation.length) log(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")} — run sign-eoa --scopes ${scopesNowWithoutDelegation.join(",")} to grant it again.`);
     log(wallet.ephemeral ? "\nDone. Your key was only held in a temporary vault, now deleted.\n" : "\nDone.\n");
+    if (human) {
+      const folder = dirname(String((Object.values(saved)[0] as any)?.file ?? ""));
+      const files = Object.values(saved).map((v: any) => basename(String(v.file))).join(", ");
+      say(`\n✓ Signed ${Object.keys(saved).length} permission(s) for ${account} on Intuition ${net.name}.`);
+      say(`  Saved in ${folder.replace(homedir(), "~")}/  (${files})`);
+      if (upgrade.upgraded) say(`  Your wallet was upgraded first: ${net.explorer}/tx/${upgrade.tx}`);
+      if (revokedPrevious.length) say(`  Revoked ${revokedPrevious.length} earlier permission(s).`);
+      if (earlier.length - revokedPrevious.length > 0) say(`  ${earlier.length - revokedPrevious.length} earlier permission(s) are still valid — run revoke to cancel them.`);
+      if (scopesNowWithoutDelegation.length) say(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")}.`);
+      say(`  Back in the chat, tell your agent it's done.`);
+      return;
+    }
     out({
       status: "ok",
       chain: net.name,

@@ -63,12 +63,25 @@ export function out(obj: Record<string, unknown>) {
 /** Human progress goes to stderr so stdout stays parseable. */
 export const log = (msg: string) => process.stderr.write(msg + "\n");
 
+/**
+ * Commands the user runs themselves (sign-eoa, revoke) speak in sentences when their output is a terminal;
+ * when an agent runs them (piped output) they keep the one-JSON-object contract.
+ */
+let human = false;
+export const speakToHumans = () => {
+  human = Boolean(process.stdout.isTTY);
+  return human;
+};
+export const say = (msg: string) => process.stdout.write(msg + "\n");
+
 export async function main(fn: () => Promise<void>) {
   try {
     await fn();
   } catch (e: any) {
-    if (e instanceof CliError) out({ status: "error", code: e.code, reason: e.message, ...e.extra });
-    else out({ status: "error", code: "unexpected", reason: e?.shortMessage ?? e?.message ?? String(e) });
+    const reason = e instanceof CliError ? e.message : (e?.shortMessage ?? e?.message ?? String(e));
+    if (human) say(`\n✗ ${e instanceof CliError && e.code === "cancelled" ? "Cancelled" : "Stopped"}: ${reason}`);
+    else if (e instanceof CliError) out({ status: "error", code: e.code, reason: e.message, ...e.extra });
+    else out({ status: "error", code: "unexpected", reason });
     process.exitCode = 1;
   }
 }
