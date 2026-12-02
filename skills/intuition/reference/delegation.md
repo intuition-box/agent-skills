@@ -18,10 +18,10 @@ a valid delegation is on record. Never fall back silently from one path to anoth
 The agent always pays gas from its own OWS wallet (default name `intuition-agent`), and can top itself up
 from a B3 `gas` delegation or a B2 ERC-7715 gas budget.
 
-**Opt-in is per account and lasts as long as the delegations do.** Once the user set one up, use it for
-actions it covers without asking again; check `status` at the start of a session. Don't propose
-delegation unprompted on every write: offer it once when the user asks the agent to act for them, or
-when repeated B1 signing is clearly a burden for them.
+**Ask once per session, at the first write.** Check `status` first: an active delegation that covers the
+action is used without asking. Otherwise ask the user, before preparing the transaction, whether the agent
+should act on their behalf or they sign each transaction themselves. Their answer holds for the session;
+delegations, once set up, hold until they expire or are revoked.
 
 ## Choosing a path — detect, recommend, never hide
 

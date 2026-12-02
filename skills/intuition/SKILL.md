@@ -31,6 +31,10 @@ You do NOT need `atomCost`, `tripleCost`, `defaultCurveId`, or any `cast call` /
 
 For creating atoms, triples, depositing, or redeeming — requires a funded wallet and session setup.
 
+0. **Decide who signs, before preparing anything** — see "Who signs" below: use an active delegation if
+   one covers the action, otherwise ask the user once per session whether the agent should act on their
+   behalf. Only then continue with the steps below (they describe the default, where the user signs).
+
 1. **Load autonomous policy.** For unattended execution, load policy settings from `reference/autonomous-policy.md` and cache: mode, limits, approvals, and safety gates.
 2. **Run session setup.** Execute the prerequisite queries in `reference/reading-state.md` → Session Setup Pattern. Cache: `atomCost`, `tripleCost`, `defaultCurveId`, `$GRAPHQL`.
 3. **Read the relevant file.** For a single write, open the matching file in `operations/`. For multi-step flows (create + deposit, signal agreement, exit position), follow `reference/workflows.md`.
@@ -49,13 +53,17 @@ set up with OWS in a few terminal commands"* (B3). Same for script output: prese
 by their `label`, never by `path`.
 
 Path B has three variants. **B1 is the default** and is exactly the flow above: you prepare an unsigned
-transaction and the user's own wallet signs it. Never switch away from B1 on your own.
+transaction and the user's own wallet signs it. Never switch away from B1 without the user's answer.
 
-Only when the user wants the agent to act **on their behalf** (or asks for it), offer delegation:
+**At the first write of a session, always settle who signs:**
 
-1. Run `node <skill>/delegation/run.mjs status --chain <chain> --account <user EOA>`. If an active
-   delegation covers the action, follow `operations/delegated-write.md` — no new setup needed.
-2. Otherwise ask: "Do you want your agent to act on your behalf?" — **No** → B1. **Yes** → run
+1. Run `node <skill>/delegation/run.mjs status --chain <chain>` (add `--account <user EOA>` if you know
+   it). If an active delegation covers the action, follow `operations/delegated-write.md` — no new setup
+   and no question needed (mention that you're acting under their existing permission).
+2. Otherwise **ask, before preparing the transaction**: "Do you want me to act on your behalf for this
+   and future Intuition actions, within limits you set — or do you prefer to sign each transaction
+   yourself?" Ask once per session; skip it only if the user already said how they want to sign.
+   — **Sign myself** → B1 for the rest of the session. **Act for me** → run
    `node <skill>/delegation/run.mjs detect-host` (`<skill>` = this skill's directory) and present **all**
    options with the recommended one first:
    - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
