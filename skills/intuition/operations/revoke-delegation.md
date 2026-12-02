@@ -5,13 +5,17 @@ the agent can't revoke without the user's key (B3) or the user's MetaMask (B2).
 
 ## B3 (own EOA)
 
-Same key handling as the setup (`operations/delegation-setup-b3.md`, step 3): give the user **one line**
-that imports their key, revokes, and deletes the key — and don't touch OWS or their wallet until they say
-it's done:
+Same key handling and the same presentation as the setup (`operations/delegation-setup-b3.md`, step 3):
+three steps, each in its own ```bash block with a one-line explanation — import your key, revoke, delete
+your key — then "or run it all at once", and don't touch OWS or their wallet until they say it's done:
 
 ```bash
-ows wallet import --name intuition-signing --private-key && clear && node <skill>/delegation/run.mjs revoke --chain <chain> --wallet intuition-signing [--scopes positions,create,gas] ; ows wallet delete --wallet intuition-signing --confirm
+ows wallet import --name intuition-signing --private-key && clear && \
+node <skill>/delegation/run.mjs revoke --chain <chain> --wallet intuition-signing ; \
+ows wallet delete --wallet intuition-signing --confirm
 ```
+
+(Add `--scopes positions,create,gas` to revoke only some permissions.)
 
 Afterwards: `wallet-check --wallet intuition-signing` must say `present: false`, and `status` shows the
 scopes `revoked`.

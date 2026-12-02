@@ -74,26 +74,46 @@ custom limit that doesn't apply when the user didn't pick that permission.
 Don't ask for their wallet address: you read it from OWS after the import (step 3). Then read back a one-line summary of all answers and ask for a
 final "yes" before step 3.
 
-## Step 3: one line for the user — import, sign, delete
+## Step 3: the user imports, signs, deletes — in their terminal
 
-**While the user's key is in OWS, you do nothing that touches OWS or their wallet.** So give them a
-single line that does all three steps in their own terminal, and wait until they say it's done:
+**While the user's key is in OWS, you do nothing that touches OWS or their wallet.** Give them the three
+commands and wait until they say it's done. Present them **exactly in this format** — one fenced ```bash
+block per step with a one-line explanation under it, then the whole thing as a single command to run at
+once. Replace `<skill>` with the real path and fill in the flags from their answers:
 
-```bash
-ows wallet import --name intuition-signing --private-key && clear && node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing (--preset monthly|test|unlimited | --cap-positions <X> --cap-create <Y> --expiry-days <N|none>) (--gas-amount <G> --gas-days <D> | --no-gas) [--scopes …] ; ows wallet delete --wallet intuition-signing --confirm
-```
+> **1. Import your key into OWS**
+> ```bash
+> ows wallet import --name intuition-signing --private-key && clear
+> ```
+> Paste your private key at OWS's prompt — never in this chat. OWS shows it while you paste; `clear` wipes
+> the screen once it's imported.
+>
+> **2. Sign the permissions**
+> ```bash
+> node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing --preset <preset> --gas-amount 1 --gas-days 7
+> ```
+> Shows your wallet address and exactly what each permission allows, checks they're all locked to your
+> wallet, and signs only if you type `yes`. If you already have permissions, it asks whether to revoke them.
+>
+> **3. Delete your key from OWS**
+> ```bash
+> ows wallet delete --wallet intuition-signing --confirm
+> ```
+> Removes your key from this computer. Run it even if step 2 failed or you cancelled.
+>
+> **Or run it all at once** (recommended — step 3 runs whatever happens in step 2):
+> ```bash
+> ows wallet import --name intuition-signing --private-key && clear && \
+> node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing \
+>   --preset <preset> --gas-amount 1 --gas-days 7 ; \
+> ows wallet delete --wallet intuition-signing --confirm
+> ```
 
-Replace `<skill>` with the real path and fill in the flags from their answers. Keep it **one line**:
-pasted as separate lines, the extra lines could be read as input by the key prompt. Tell them:
-
-1. **Import** — paste your key at OWS's prompt, never in this chat. OWS shows it while you paste;
-   `clear` wipes the screen once the import is done.
-2. **Sign** — the command shows your wallet address and every permission, decoded from the exact data to
-   be signed, plus a safety check. Check the address is yours and the limits are what you chose, then type
-   `yes`. Anything else cancels and nothing is signed. If your wallet already has earlier permissions,
-   it lists them and asks whether to revoke them (recommended).
-3. **Delete** — the key is removed from OWS right after, whatever happened in step 2 (`;` runs it even if
-   signing failed or was cancelled).
+Keep each block copy-safe: one command per block, and in the all-at-once block every line except the last
+ends with ` \` — the shell then reads it as one command before running anything, so no line can be typed
+into the key prompt. Put nothing else inside the blocks. Flags in step 2: `--preset monthly|test|unlimited`
+or `--cap-positions <X> --cap-create <Y> --expiry-days <N|none>`; `--gas-amount <G> --gas-days <D>` or
+`--no-gas`; `--scopes …` if they didn't pick both permissions.
 
 What the signing command does: it checks first that the whole run can complete (account kind, agent gas) —
 nothing is revoked or sent otherwise; revokes earlier delegations if the user says yes (after the new ones
