@@ -64,18 +64,21 @@ account you set up in your browser with MetaMask"* (B2), *"the agent acts for yo
 set up with OWS in a few terminal commands"* (B3). Same for script output: present `detect-host` options
 by their `label`, never by `path`.
 
-Path B has three variants. **B1 is the default** and is exactly the flow above: you prepare an unsigned
-transaction and the user's own wallet signs it. Never switch away from B1 without the user's answer.
+Path B has three variants. **B1** is the flow above: you prepare an unsigned transaction and the user's
+own wallet signs it. It is the fallback whenever the user hasn't chosen otherwise (they decline, don't
+answer, or the setup can't work where you run). Never act on the user's behalf without their answer.
 
 **At the first write of a session, always settle who signs:**
 
 1. Run `node <skill>/delegation/run.mjs status --chain <chain>` (add `--account <user EOA>` if you know
    it). If an active delegation covers the action, follow `operations/delegated-write.md` — no new setup
    and no question needed (mention that you're acting under their existing permission).
-2. Otherwise **ask, before preparing the transaction**: "Do you want me to act on your behalf for this
-   and future Intuition actions, within limits you set — or do you prefer to sign each transaction
-   yourself?" Ask once per session; skip it only if the user already said how they want to sign.
-   — **Sign myself** → B1 for the rest of the session. **Act for me** → run
+2. Otherwise **ask, before preparing the transaction**, with **"Act on my behalf" as the first,
+   recommended option** and "I'll sign each transaction myself" second — e.g. "Act on my behalf
+   (Recommended): you set limits once (amounts, expiry), I act within them, revocable any time" /
+   "I'll sign myself: I prepare each transaction, you sign it with your wallet". Ask once per session;
+   skip it only if the user already said how they want to sign.
+   — **Sign myself** → B1 for the rest of the session. **Act on my behalf** → run
    `node <skill>/delegation/run.mjs detect-host` (`<skill>` = this skill's directory) and present **all**
    options with the recommended one first:
    - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
@@ -479,7 +482,7 @@ These facts govern all Intuition transactions. Reference them when encoding oper
 
 13. **Separate preview functions for creation and deposit** -- Use `previewAtomCreate`/`previewTripleCreate` when creating. Use `previewDeposit` for existing vaults. Fee calculations differ.
 
-14. **B1 is the default write path** -- Delegated writes (B2/B3) happen only after the user opted in and an active delegation covers the action. Never switch paths silently.
+14. **The user chooses who signs** -- Acting on their behalf (B2/B3) is the recommended option, but it happens only after the user chose it and an active delegation covers the action; otherwise B1. Never switch paths silently.
 
 15. **Delegated writes credit the user** -- Under a delegation the MultiVault caller is the delegator, and `receiver` (and `creator`, where `createAtomsFor` exists or in B3) is pinned on-chain to the user's EOA; in B2 without `createAtomsFor` the creator is the user's own smart account. Never pass any other receiver; enforcer reverts mean the action is outside the grant — do not work around them.
 

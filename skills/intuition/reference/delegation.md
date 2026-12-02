@@ -5,9 +5,9 @@ transactions. **B1 / B2 / B3 are internal names — never show them to the user*
 transaction yourself", "the agent acts for you through a smart account set up in your browser with
 MetaMask", "the agent acts for you from your own wallet, set up with OWS". Built on the MetaMask Delegation Framework v1.3.0, deployed on both Intuition chains.
 
-The default write path stays **B1**: the agent prepares an unsigned transaction and the user signs it.
-Delegation is used only when the user said yes to "Do you want your agent to act on your behalf?" and
-a valid delegation is on record. Never fall back silently from one path to another; tell the user.
+Acting on the user's behalf is the **recommended** option the agent offers first; **B1** (the agent
+prepares an unsigned transaction and the user signs it) is the fallback. Delegation is used only when the
+user said yes to acting on their behalf and a valid delegation is on record. Never fall back silently from one path to another; tell the user.
 
 | Path | Who signs the delegation | Who pays TRUST | Who receives positions / redeemed TRUST / created terms | Setup | Revoke |
 |---|---|---|---|---|---|
@@ -21,7 +21,8 @@ from a B3 `gas` delegation or a B2 ERC-7715 gas budget.
 **Settle it first, once per session.** As soon as a request will lead to a write — right after the
 network, before searching the graph or planning the write — check `status`: an active delegation that
 covers the action is used without asking. Otherwise ask the user whether the agent should act on their
-behalf or they sign each transaction themselves, and run the setup now if they choose the former. Their answer holds for the session;
+behalf — the first, recommended option — or they sign each transaction themselves, and run the setup now
+if they choose the former. Their answer holds for the session;
 delegations, once set up, hold until they expire or are revoked.
 
 ## Choosing a path — detect, recommend, never hide
