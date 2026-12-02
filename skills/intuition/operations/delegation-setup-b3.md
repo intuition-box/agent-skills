@@ -4,9 +4,9 @@ For users comfortable with a terminal. The user's EOA is upgraded in place with 
 `EIP7702StatelessDeleGator`, then signs scoped delegations to the agent. The agent then acts **as the
 user's EOA**: deposits, withdrawals and creations are the user's own.
 
-You (the agent) collect every setting in the conversation and prepare each command. The user does three
-things in their own terminal: **import** their key into OWS, **sign** — after reading what the permissions
-allow — and **delete** the key afterwards. The key never passes through the conversation. See `reference/delegation.md` for scopes,
+You (the agent) collect every setting in the conversation and prepare **one line** for the user to run in
+their own terminal: it **imports** their key into OWS, **signs** — after showing them exactly what the
+permissions allow — and **deletes** the key. You don't touch OWS or their wallet until they say it's done. The key never passes through the conversation. See `reference/delegation.md` for scopes,
 guarantees and residual risks.
 
 **Requires:** the agent runs on the user's own computer (`detect-host` not `remote`), Node ≥ 20.6, the
@@ -42,7 +42,7 @@ First explain, in a few plain sentences, what the agent will be able to do and w
 (`reference/delegation.md` → "What the limits guarantee — and what they don't").
 
 **The setup comes first and stands alone: don't look up anything about the user's request while setting
-up** — no atom or claim search, no cost lookup, no transaction preparation — until step 6 is done. Use
+up** — no atom or claim search, no cost lookup, no transaction preparation — until step 4 is done. Use
 the fixed options below; they don't depend on the request.
 
 Then guide the user through the settings **one interactive question at a time**: each question is its own
@@ -74,87 +74,56 @@ custom limit that doesn't apply when the user didn't pick that permission.
 Don't ask for their wallet address: you read it from OWS after the import (step 3). Then read back a one-line summary of all answers and ask for a
 final "yes" before step 3.
 
-## Step 3: the user imports their key (their terminal)
+## Step 3: one line for the user — import, sign, delete
 
-Give them the plain OWS command, to run in a terminal on this computer:
+**While the user's key is in OWS, you do nothing that touches OWS or their wallet.** So give them a
+single line that does all three steps in their own terminal, and wait until they say it's done:
 
 ```bash
-ows wallet import --name intuition-signing --private-key && clear
+ows wallet import --name intuition-signing --private-key && clear && node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing (--preset monthly|test|unlimited | --cap-positions <X> --cap-create <Y> --expiry-days <N|none>) (--gas-amount <G> --gas-days <D> | --no-gas) [--scopes …] ; ows wallet delete --wallet intuition-signing --confirm
 ```
 
-Say: paste your key at OWS's prompt — never in this chat. OWS shows the key while you paste it; `clear`
-wipes the screen once the import is done. It stays encrypted in your OWS vault on this computer until you
-delete it in step 5.
+Replace `<skill>` with the real path and fill in the flags from their answers. Keep it **one line**:
+pasted as separate lines, the extra lines could be read as input by the key prompt. Tell them:
 
-Wait until they say it's done, then read the address from OWS:
+1. **Import** — paste your key at OWS's prompt, never in this chat. OWS shows it while you paste;
+   `clear` wipes the screen once the import is done.
+2. **Sign** — the command shows your wallet address and every permission, decoded from the exact data to
+   be signed, plus a safety check. Check the address is yours and the limits are what you chose, then type
+   `yes`. Anything else cancels and nothing is signed. If your wallet already has earlier permissions,
+   it lists them and asks whether to revoke them (recommended).
+3. **Delete** — the key is removed from OWS right after, whatever happened in step 2 (`;` runs it even if
+   signing failed or was cancelled).
+
+What the signing command does: it checks first that the whole run can complete (account kind, agent gas) —
+nothing is revoked or sent otherwise; revokes earlier delegations if the user says yes (after the new ones
+are saved, or before the upgrade if the account's 7702 code was cleared — the upgrade would revive them;
+on any failure it stops before upgrading: `revoke_incomplete`); upgrades the EOA if needed (the agent's
+wallet pays, and covers the revocation fees if the account can't); signs; verifies each delegation against
+the chain (struct hash, ECDSA signer, ERC-1271); saves. It refuses to run without a terminal, so it can't be
+run for them.
+
+## Step 4: after the user says it's done
+
+Only now, check that the key is gone, then read the result:
 
 ```bash
 node <skill>/delegation/run.mjs wallet-check --wallet intuition-signing
+node <skill>/delegation/run.mjs status --chain <chain>
 ```
 
-Expect `present: true`. Show the user the `address` and ask them to confirm it's the wallet they want the
-agent to act for (if not: stop, step 5, start over). Then check that account for earlier delegations:
+- `wallet-check` must say `present: false`. If the key is still there, ask them to run
+  `ows wallet delete --wallet intuition-signing --confirm` and confirm again; do nothing else meanwhile.
+- In `status`, find their account: `delegatorKind: "7702-delegator"`, the signed scopes `active`,
+  `olderStillValid: 0`. Read it back to them in plain words (wallet, permissions, limits, expiry, gas refill).
+  If nothing new shows up, they cancelled or the signing failed: ask what they saw.
 
-```bash
-node <skill>/delegation/run.mjs status --chain <chain> --account <address>
-```
+Errors they may report from the signing step: `account_delegated_elsewhere` (the wallet already delegates
+to another contract — use the smart-account setup), `not_an_eoa` (same), `agent_no_gas`,
+`unsafe_delegation` (the safety check refused — report it, never work around it), `cancelled`,
+`revoke_incomplete`.
 
-If it has active ones, ask one more question: re-signing doesn't cancel them — revoke them in the same run
-(`--revoke-previous`, recommended)?
-
-## Step 4: the user signs (their terminal)
-
-**You never sign the delegations yourself.** Build the command from the user's answers and give it to them
-to paste in their terminal — with `<skill>` replaced by the real path:
-
-```bash
-node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing \
-  (--preset monthly|test|unlimited | --cap-positions <X> --cap-create <Y> --expiry-days <N|none>) \
-  (--gas-amount <G> --gas-days <D> | --no-gas) [--scopes …] [--revoke-previous]
-```
-
-Tell them what they'll see: the command builds the permissions, then shows them **decoded from the exact
-data to be signed** (what the agent may call, that everything is locked to their wallet, the spending
-limits, the gas refill, the expiry) and runs a safety check that refuses anything not locked to their
-wallet. They sign only by typing `yes`. If what they see doesn't match what they chose, they type
-anything else and nothing is signed. (The command refuses to run without a terminal, so it can't be run
-for them.)
-
-Before signing it also checks that the whole run can complete (account kind, agent gas) — nothing is
-revoked or sent otherwise. With `--revoke-previous`, earlier still-valid delegations are revoked: after the
-new ones are saved if no upgrade is needed (no gap), or before the upgrade if the account's 7702 code was
-cleared (the upgrade would revive them; on any failure it stops before upgrading: `revoke_incomplete`).
-The agent's wallet pays the upgrade and covers the revocation fees if the account can't. Each delegation
-is verified against the chain (struct hash, ECDSA signer, ERC-1271) and saved.
-
-When they say it's done, check the result with `status` (step 6) rather than relying on what they paste.
-If they paste the JSON result, read it back to them: account, scopes, caps, expiry, gas refill,
-`upgrade.tx` if any, `previousStillValid`, and `scopesNowWithoutDelegation` (scopes whose only delegation is
-no longer valid — offer to sign them again).
-
-Refusals: `account_delegated_elsewhere` (the EOA already delegates to another contract — use B2),
-`not_an_eoa` (use B2), `agent_no_gas`, `missing_argument` (a limit wasn't passed), `unsafe_delegation`
-(the safety check failed — report it, don't work around it), `cancelled` (the user didn't type yes).
-
-## Step 5: the user deletes the key from OWS (their terminal)
-
-Right after step 4 — even if it failed or they cancelled — give them:
-
-```bash
-ows wallet delete --wallet intuition-signing --confirm
-```
-
-Then confirm it's gone with `wallet-check --wallet intuition-signing` (`present: false`). If it's still
-present, remind them; don't continue with other work while their key sits in the vault.
-
-## Step 6: confirm
-
-```bash
-node <skill>/delegation/run.mjs status --chain <chain> --account <their address>
-```
-
-Check `delegatorKind: "7702-delegator"`, the signed scopes `active`, `olderStillValid: 0`. Then continue
-with `operations/delegated-write.md`.
+Then continue with `operations/delegated-write.md`.
 
 ## Fallback without the OWS CLI
 
@@ -164,6 +133,6 @@ encrypted vault, and deletes it when it ends. Prefer the flow above.
 
 ## Renewing or changing limits
 
-Repeat steps 2–5 with new values and `--revoke-previous`. The new delegation becomes the one the agent
-uses; without `--revoke-previous` the old one stays valid on-chain until it expires — always revoke when
-lowering limits.
+Repeat steps 2–4 with new values. The signing command lists the earlier permissions and asks whether to
+revoke them — recommend yes, always when lowering limits: a replaced delegation otherwise stays valid
+on-chain until it expires.

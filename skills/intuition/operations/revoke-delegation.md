@@ -5,19 +5,16 @@ the agent can't revoke without the user's key (B3) or the user's MetaMask (B2).
 
 ## B3 (own EOA)
 
-Same key handling as the setup (`operations/delegation-setup-b3.md`, steps 3 and 5):
+Same key handling as the setup (`operations/delegation-setup-b3.md`, step 3): give the user **one line**
+that imports their key, revokes, and deletes the key — and don't touch OWS or their wallet until they say
+it's done:
 
-1. The user imports their key in their own terminal:
-   ```bash
-   ows wallet import --name intuition-signing --private-key && clear
-   ```
-   You check it with `wallet-check --wallet intuition-signing` and confirm the `address` with the user.
-2. You run:
-   ```bash
-   node <skill>/delegation/run.mjs revoke --chain <chain> --wallet intuition-signing [--scopes positions,create,gas]
-   ```
-3. The user deletes the key: `ows wallet delete --wallet intuition-signing --confirm`; you confirm with
-   `wallet-check` (`present: false`).
+```bash
+ows wallet import --name intuition-signing --private-key && clear && node <skill>/delegation/run.mjs revoke --chain <chain> --wallet intuition-signing [--scopes positions,create,gas] ; ows wallet delete --wallet intuition-signing --confirm
+```
+
+Afterwards: `wallet-check --wallet intuition-signing` must say `present: false`, and `status` shows the
+scopes `revoked`.
 
 It disables, from the user's EOA, every still-valid delegation of those scopes ever signed for the
 account — the current ones and any they replaced. Default: all three scopes. Output: `results` per

@@ -2,8 +2,8 @@
  * B3 setup — the user's own EOA acts as delegator after an EIP-7702 upgrade.
  *
  * Default flow (operations/delegation-setup-b3.md): the agent collects the limits in the conversation and
- * builds this command; the user imports their key into OWS (`ows wallet import`), then runs it in their
- * own terminal. It shows the permissions decoded from the exact data to be signed, runs a safety check
+ * gives the user one line — `ows wallet import … && clear && <this command> ; ows wallet delete …` — that
+ * they run in their own terminal; the agent touches nothing until they say it's done. It shows the permissions decoded from the exact data to be signed, runs a safety check
  * (everything locked to the user's wallet, only the capped gas refill paid to the agent), and signs only
  * after the user types "yes". Then the user deletes the key (`ows wallet delete`). It refuses to run
  * without a terminal; `--yes` works only with INTUITION_UNATTENDED_SIGNING=1, for automated tests.

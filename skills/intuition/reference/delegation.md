@@ -64,14 +64,14 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); needed for B3 (the user imports their key with it), not for B2 |
 | `provision-agent [--name …]` | agent | create or reuse the agent's OWS wallet, print its address and balances |
 | `caps --chain C [--create X] [--deposit Y]` | agent | spending-limit options priced with live costs: Monthly (Recommended), Quick test, Unlimited, Custom amounts — each with what it allows ("about 20 atoms or claims") |
-| `wallet-check --wallet W [--address A]` | agent | B3: is the user's key imported in OWS under W, and does it match their address (after import: present; after delete: absent) |
-| `sign-eoa --chain C --wallet W …` | **the user, in their terminal** (the agent builds the command) | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
+| `wallet-check --wallet W [--address A]` | agent, only after the user says the one-liner is done | B3: confirms the user's key is gone from OWS (`present: false`) |
+| `sign-eoa --chain C --wallet W …` | **the user, in their terminal**, inside the one-line import → sign → delete the agent builds | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
 | `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
 | `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
 | `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas |
-| `revoke --chain C --wallet W [--scopes …]` | agent, after the user imported their key | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
+| `revoke --chain C --wallet W [--scopes …]` | **the user, in their terminal**, inside the one-line import → revoke → delete | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
 
 `--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
 chose for the session); read-only commands default to mainnet. Common flags: `--account <user EOA>`,

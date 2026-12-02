@@ -16,14 +16,13 @@ node run.mjs setup-server --chain mainnet          # or --chain testnet; the pag
 
 ## B3 with an agent (the conversation flow)
 
-Ask your agent to let it act for you, pick B3, and check that it:
-asks whether you know OWS (and links https://openwallet.sh if not); collects caps (no default), expiry and
-gas refill in the chat; gives you the one-line import command (the key isn't shown while you paste it);
-reads your address with `wallet-check` and asks you to confirm it; gives you the signing command, which
-shows the permissions decoded from the data to sign plus a safety check and signs only after you type
-`yes` (try typing `no` once: nothing is signed); then asks you to run
-`ows wallet delete --wallet intuition-signing --confirm` and confirms it's gone. Your key must never appear
-in the conversation.
+Ask your agent to act for you and pick the own-wallet setup. Check that it: asks whether you know OWS (and
+links https://openwallet.sh if not); asks permissions, spending limits (Monthly / Quick test / Unlimited /
+Custom, each saying what it allows) and gas refill one picker at a time; then gives you **one line** that
+imports your key, signs and deletes it. In that line, the signing step shows your address and the decoded
+permissions and waits for `yes` (try `no` once: nothing is signed, and the key is still deleted). The agent
+must not run anything between giving you the line and your "done"; afterwards it confirms the key is gone
+(`present: false`) and reads the result. Your key must never appear in the conversation.
 
 ## Checklist
 
