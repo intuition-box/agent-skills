@@ -15,7 +15,20 @@ This skill teaches you to produce correct Intuition Protocol transactions. Follo
 
 ## How to Use This Skill
 
-When asked to interact with Intuition, first select the network (see Network Selection below), then follow the path that matches your task:
+When asked to interact with Intuition, first select the network (see Network Selection below), then follow the path that matches your task.
+
+**If the request will lead to a write** (making a claim, creating atoms or triples, staking, depositing,
+withdrawing) — **settle who signs right after the network, before anything else**: before searching the
+graph, choosing atoms or predicates, computing costs, or preparing a transaction. Ask the network and the
+signing question together if you can. Then:
+
+1. `node <skill>/delegation/run.mjs status --chain <chain>`: if an active delegation covers the action,
+   say you'll act under it.
+2. Otherwise ask whether the user wants you to act on their behalf (within limits they set) or to sign
+   each transaction themselves — see "Who signs" under Path B.
+3. If they want you to act for them, run the setup (`operations/delegation-setup-b2.md` or `-b3.md`) now.
+
+Only then plan the write itself.
 
 ### Path A: Read-Only Exploration
 
@@ -31,9 +44,8 @@ You do NOT need `atomCost`, `tripleCost`, `defaultCurveId`, or any `cast call` /
 
 For creating atoms, triples, depositing, or redeeming — requires a funded wallet and session setup.
 
-0. **Decide who signs, before preparing anything** — see "Who signs" below: use an active delegation if
-   one covers the action, otherwise ask the user once per session whether the agent should act on their
-   behalf. Only then continue with the steps below (they describe the default, where the user signs).
+0. **Who signs is already settled** — it's the first thing done for any write (see "How to Use This
+   Skill" above and "Who signs" below). The steps below describe the default, where the user signs.
 
 1. **Load autonomous policy.** For unattended execution, load policy settings from `reference/autonomous-policy.md` and cache: mode, limits, approvals, and safety gates.
 2. **Run session setup.** Execute the prerequisite queries in `reference/reading-state.md` → Session Setup Pattern. Cache: `atomCost`, `tripleCost`, `defaultCurveId`, `$GRAPHQL`.
