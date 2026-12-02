@@ -63,6 +63,7 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `detect-host` | agent | host class, recommendation, all options |
 | `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); needed for B3 (the user imports their key with it), not for B2 |
 | `provision-agent [--name …]` | agent | create or reuse the agent's OWS wallet, print its address and balances |
+| `caps --chain C [--create X] [--deposit Y]` | agent | spending-limit options priced with live costs: Monthly (Recommended), Quick test, Unlimited, Custom amounts — each with what it allows ("about 20 atoms or claims") |
 | `wallet-check --wallet W [--address A]` | agent | B3: is the user's key imported in OWS under W, and does it match their address (after import: present; after delete: absent) |
 | `sign-eoa --chain C --wallet W …` | **the user, in their terminal** (the agent builds the command) | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
@@ -99,8 +100,9 @@ authority is root.
 | `gas` (B3 only) | the agent address | none (`ExactCalldata == 0x`, plain transfer) | target *is* the recipient | `NativeTokenPeriodTransfer`, recommended 1 TRUST / 7 days |
 
 Every scope gets the chosen expiry (`TimestampEnforcer`, recommended **30 days**), the gas refill included.
-Caps have **no default**: the user enters an amount or explicitly types `unlimited` (B3 asks to confirm;
-the B2 page needs a "No limit" tick). Recommend a cap equal to the budget the user has in mind.
+Spending limits are chosen from presets priced with the chain's live costs (`caps`): **Monthly**
+(recommended — intense use for a month, expires after 30 days), **Quick test** (about 5 claims, 7 days),
+**Unlimited** (confirmed explicitly), or **Custom** amounts, each described by what it allows.
 
 Never emitted: an empty caveat list, `ValueLteEnforcer` with a huge value, `ANY_DELEGATE`, a MultiVault
 scope without the receiver/creator pin (except the B2-without-`createFor` case above), redelegations.

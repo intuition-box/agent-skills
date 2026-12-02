@@ -22,6 +22,7 @@
  * Flags:
  *   --wallet <ows wallet>                 the OWS wallet holding the user's key (imported by the user)
  *   --scopes positions,create[,gas]       default positions,create (+ gas when --gas-amount is given)
+ *   --preset monthly|test|unlimited       spending limits + expiry from `caps` (or set them one by one below)
  *   --cap-positions <TRUST|unlimited>     cumulative TRUST the agent may deposit — required, no default
  *   --cap-create <TRUST|unlimited>        cumulative TRUST the agent may spend creating — required, no default
  *   --expiry-days <n|none>                default 30
@@ -30,7 +31,8 @@
  *   --yes                                 tests only (needs INTUITION_UNATTENDED_SIGNING=1 and --wallet)
  *   --revoke-previous                     revoke earlier still-valid delegations of this account
  */
-import type { Address } from "viem";
+import { formatEther, type Address } from "viem";
+import { presets, readCosts } from "../core/presets.js";
 import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
 import { accountKind, assertDomain, publicClient } from "../core/client.js";
 import { ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
@@ -164,6 +166,16 @@ main(async () => {
   log("              The limit counts TRUST deposited. Withdrawals aren't counted: the agent can withdraw any");
   log("              position of this account (the TRUST comes back to you, minus exit fees).");
   log("  create    — create atoms and triples, registered as created by your account. The limit counts TRUST spent.\n");
+
+  // A preset fills the caps and the expiry (explicit flags still win).
+  const presetId = str(args, "preset");
+  if (presetId) {
+    const p = presets(await readCosts(client, net)).find((x) => x.id === presetId) ?? fail("bad_argument", `--preset must be monthly, test or unlimited`);
+    const asFlag = (w: bigint | null) => (w === null ? "unlimited" : formatEther(w));
+    args.flags["cap-positions"] ??= asFlag(p.capPositionsWei);
+    args.flags["cap-create"] ??= asFlag(p.capCreateWei);
+    args.flags["expiry-days"] ??= String(p.expiryDays);
+  }
 
   const capPositions = scopes.includes("positions")
     ? await choose("Max total TRUST the agent may deposit (an amount, or 'unlimited'):", str(args, "cap-positions"), interactive, undefined, capParser("cap-positions"))

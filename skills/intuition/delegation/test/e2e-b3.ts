@@ -72,6 +72,11 @@ check("signing without --wallet outside a terminal is refused (key is only read 
 const restored = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "5", "--expiry-days", "30", "--no-gas", "--yes", "--revoke-previous");
 check("--revoke-previous disables every replaced delegation", restored.status === "ok" && restored.revokedPrevious?.length === 2 && restored.previousStillValid === 0, restored);
 
+const preset = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "create", "--preset", "test", "--no-gas", "--yes", "--revoke-previous");
+const stPreset = run(env, "status");
+check("--preset test signs the preset's creation limit", preset.status === "ok" && stPreset.accounts?.[0]?.delegations?.create?.cap?.total === (CHAIN === "mainnet" ? "1.6" : "0.016"), stPreset.accounts?.[0]?.delegations?.create);
+run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "create", "--cap-create", "1", "--expiry-days", "30", "--no-gas", "--yes", "--revoke-previous");
+
 // 3. agent actions --------------------------------------------------------------------------------
 const label = `intuition-skill-e2e-${Date.now()}`;
 const atom = run(env, "create-atoms", "--account", user, "--atom", label);

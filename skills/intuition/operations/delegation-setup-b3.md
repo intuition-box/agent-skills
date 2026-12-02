@@ -52,16 +52,26 @@ acknowledge it in a few words, then ask the next. **Never ask these as plain tex
 one message.** Only if your host has no interactive question tool, ask one plain-text question per
 message. Ask in this order:
 
-| # | Question | Suggested options | Flag |
+First get the options, priced with the chain's live costs (generic — not about the request):
+
+```bash
+node <skill>/delegation/run.mjs caps --chain <chain>
+```
+
+| # | Question | Options (labels and descriptions from `caps`) | Flag |
 |---|---|---|---|
 | 1 | Which permissions | deposit/withdraw and create (Recommended) · deposit/withdraw only · create only | `--scopes` |
-| 2 | Max total TRUST the agent may deposit | 5 TRUST · 20 TRUST · 100 TRUST · unlimited (then confirm explicitly) — **no option pre-selected as recommended**; "Other" for any amount | `--cap-positions` |
-| 3 | Max total TRUST it may spend creating atoms and claims | 1 TRUST · 5 TRUST · 20 TRUST · unlimited (confirm) — no recommended option; "Other" for any amount | `--cap-create` |
-| 4 | When the permissions expire | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
-| 5 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
+| 2 | Spending limits | **Monthly (Recommended)** · **Quick test** · **Unlimited** · **Custom** — each option's `description` from `caps` as the option description (it says what the limits allow, and the expiry) | `--preset monthly\|test\|unlimited` |
+| 2a | only if Unlimited: confirm | "Yes, no spending limit" · "No, pick limits instead" (back to 2) | — |
+| 2b | only if Custom: limit for creating | the three `custom.create` amounts — label "<trust> TRUST", description e.g. "about 20 atoms or claims"; "Other" for any amount (then tell them what it allows: `caps --create <amount>`) | `--cap-create` |
+| 2c | only if Custom: limit for staking | the three `custom.deposit` amounts, described the same way ("about 20 stakes of 0.5 TRUST"); `caps --deposit <amount>` for "Other" | `--cap-positions` |
+| 2d | only if Custom: expiry | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
+| 3 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
 
-Don't ask for their wallet address: you read it from OWS after the import (step 3). Skip questions 2 or 3
-when the user didn't pick that permission. Then read back a one-line summary of all answers and ask for a
+Presets set both limits and the expiry (Monthly: 30 days, Quick test: 7 days, Unlimited: 30 days). Skip the
+custom limit that doesn't apply when the user didn't pick that permission.
+
+Don't ask for their wallet address: you read it from OWS after the import (step 3). Then read back a one-line summary of all answers and ask for a
 final "yes" before step 3.
 
 ## Step 3: the user imports their key (their terminal)
@@ -99,7 +109,7 @@ to paste in their terminal — with `<skill>` replaced by the real path:
 
 ```bash
 node <skill>/delegation/run.mjs sign-eoa --chain <chain> --wallet intuition-signing \
-  --cap-positions <X|unlimited> --cap-create <Y|unlimited> --expiry-days <N|none> \
+  (--preset monthly|test|unlimited | --cap-positions <X> --cap-create <Y> --expiry-days <N|none>) \
   (--gas-amount <G> --gas-days <D> | --no-gas) [--scopes …] [--revoke-previous]
 ```
 

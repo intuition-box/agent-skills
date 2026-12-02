@@ -139,3 +139,18 @@ test("the pre-signing description is decoded from the caveats and flags anything
   assert.match(describeDelegation(mk([caveat.allowedTargets([USER])]), ctx).problems.join(), /lets the agent call or pay/);
   assert.match(describeDelegation({ ...mk(pos.caveats), delegate: USER }, ctx).problems.join(), /not to the agent/);
 });
+
+test("spending-limit presets are clean amounts that cover what they promise", async () => {
+  const { presets, customOptions, explainCreate } = await import("../src/core/presets.js");
+  const mainnet = { atom: parseEther("0.100000000001"), claim: parseEther("0.100000000002"), minDeposit: parseEther("0.01"), typicalStake: parseEther("0.5") };
+  const [monthly, quick, unlimited] = presets(mainnet);
+  assert.equal(monthly!.capCreateWei, parseEther("10"));
+  assert.equal(monthly!.capPositionsWei, parseEther("25"));
+  assert.equal(monthly!.expiryDays, 30);
+  assert.ok(quick!.capCreateWei! >= 5n * mainnet.claim + 10n * mainnet.atom, "quick test really covers 5 claims + 10 atoms");
+  assert.equal(quick!.expiryDays, 7);
+  assert.equal(unlimited!.capCreateWei, null);
+  assert.match(monthly!.description, /about 100 atoms or claims/);
+  assert.match(explainCreate(parseEther("2"), mainnet), /about 20 atoms or claims/);
+  assert.deepEqual(customOptions(mainnet).create.map((o) => o.trust), ["0.5", "2", "10"]);
+});
