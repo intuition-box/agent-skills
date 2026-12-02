@@ -48,18 +48,15 @@ plain text. Ask in this order:
 
 | # | Question | Suggested options | Flag |
 |---|---|---|---|
-| 1 | Their **public** wallet address (never the key) | — (free text, check it's a 0x address) | (used for checks) |
-| 2 | Which permissions: deposit/withdraw, create, or both — say which ones the current request needs | both (if the request needs both) · deposit/withdraw only · create only | `--scopes` |
-| 3 | Max total TRUST the agent may deposit | a sensible amount for their request (e.g. 5) · a larger one · "unlimited" (then confirm explicitly) — **no default** | `--cap-positions` |
-| 4 | Max total TRUST it may spend creating atoms/claims (mention what the current request costs) | the request's cost with some room (e.g. 1) · larger · "unlimited" (confirm) — **no default** | `--cap-create` |
-| 5 | When the permissions expire | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
-| 6 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
+| 1 | Which permissions: deposit/withdraw, create, or both — say which ones the current request needs | both (if the request needs both) · deposit/withdraw only · create only | `--scopes` |
+| 2 | Max total TRUST the agent may deposit | a sensible amount for their request (e.g. 5) · a larger one · "unlimited" (then confirm explicitly) — **no default** | `--cap-positions` |
+| 3 | Max total TRUST it may spend creating atoms/claims (mention what the current request costs) | the request's cost with some room (e.g. 1) · larger · "unlimited" (confirm) — **no default** | `--cap-create` |
+| 4 | When the permissions expire | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
+| 5 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
 
-Skip questions 3 or 4 when the user didn't pick that permission. Then read back a one-line summary of
-all answers and ask for a final "yes" before step 3.
-
-If `status --account <address>` shows existing delegations for this account, add one more question:
-re-signing doesn't cancel them — revoke them in the same run (`--revoke-previous`, recommended)?
+Don't ask for their wallet address: you read it from OWS after the import (step 3). Skip questions 2 or 3
+when the user didn't pick that permission. Then read back a one-line summary of all answers and ask for a
+final "yes" before step 3.
 
 ## Step 3: the user imports their key (their terminal)
 
@@ -72,14 +69,21 @@ printf "Private key (hidden): "; read -rs OWS_PRIVATE_KEY; echo; OWS_PRIVATE_KEY
 
 Say: paste your key at the prompt, never in this chat; it stays encrypted in your OWS vault on this
 computer until you delete it in step 5. (Don't give the bare `ows wallet import --private-key`: OWS 1.4.x
-echoes the key on screen at its own prompt.) Wait until they say it's done, then check:
+echoes the key on screen at its own prompt.) Wait until they say it's done, then read the address from OWS:
 
 ```bash
-node <skill>/delegation/run.mjs wallet-check --wallet intuition-signing --address <their public address>
+node <skill>/delegation/run.mjs wallet-check --wallet intuition-signing
 ```
 
-Expect `present: true, matches: true`. If `matches` is false, the imported key isn't the address they
-gave: stop, have them delete it (step 5) and start over.
+Expect `present: true`. Show the user the `address` and ask them to confirm it's the wallet they want the
+agent to act for (if not: stop, step 5, start over). Then check that account for earlier delegations:
+
+```bash
+node <skill>/delegation/run.mjs status --chain <chain> --account <address>
+```
+
+If it has active ones, ask one more question: re-signing doesn't cancel them — revoke them in the same run
+(`--revoke-previous`, recommended)?
 
 ## Step 4: the agent signs
 
