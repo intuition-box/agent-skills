@@ -55,7 +55,7 @@ main(async () => {
     // npm output to stderr (stdout is the JSON result); a shell is needed for npm.cmd on Windows.
     execFileSync(command[0]!, command.slice(1), { stdio: ["ignore", 2, 2], shell: process.platform === "win32" });
   } catch (e: any) {
-    fail("install_failed", `npm install failed: ${e?.message ?? e}. Fall back to B1 and show the user ${command.join(" ")}`);
+    fail("install_failed", `npm install failed: ${e?.message ?? e}. For now, offer to prepare transactions the user signs, and show the user ${command.join(" ")}`);
   }
   found = findOws();
   if (!found || !atLeast(found.version)) fail("install_failed", "OWS still not found on PATH after install — open a new terminal or add npm's global bin to PATH");

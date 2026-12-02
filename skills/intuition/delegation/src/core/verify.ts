@@ -77,7 +77,7 @@ export async function authorityGate(client: PublicClient, net: Network, rec: Del
   if (d.delegate.toLowerCase() !== agent.toLowerCase())
     return no("wrong_delegate", `delegation is for ${d.delegate}, agent is ${agent} (was the agent wallet changed? see provision-agent)`);
   if (d.delegator.toLowerCase() !== rec.delegator.toLowerCase()) return no("tampered", "record delegator differs from the signed delegation");
-  if (rec.path === "b3" && d.delegator.toLowerCase() !== rec.account.toLowerCase()) return no("tampered", "B3 delegator must be the account");
+  if (rec.path === "b3" && d.delegator.toLowerCase() !== rec.account.toLowerCase()) return no("tampered", "for your-own-wallet setups the delegator must be the account itself");
   const h = delegationHash(d);
   if (h.toLowerCase() !== rec.delegationHash.toLowerCase()) return no("tampered", "stored hash does not match the delegation struct");
   if (permissionContext([d]).toLowerCase() !== rec.permissionContext.toLowerCase())

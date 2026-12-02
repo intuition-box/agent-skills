@@ -1,7 +1,9 @@
 # Delegated Writes (ERC-7710) — Reference
 
 Opt-in paths that let the agent **act on the user's behalf** instead of only preparing unsigned
-transactions. Built on the MetaMask Delegation Framework v1.3.0, deployed on both Intuition chains.
+transactions. **B1 / B2 / B3 are internal names — never show them to the user**; say "you sign each
+transaction yourself", "the agent acts for you through a smart account set up in your browser with
+MetaMask", "the agent acts for you from your own wallet, set up with OWS". Built on the MetaMask Delegation Framework v1.3.0, deployed on both Intuition chains.
 
 The default write path stays **B1**: the agent prepares an unsigned transaction and the user signs it.
 Delegation is used only when the user said yes to "Do you want your agent to act on your behalf?" and
@@ -32,8 +34,11 @@ each with `worksHere`, `requirement` and `howToMeet`.
 - The host only pre-selects the recommendation. A desktop-app user may be an engineer; a terminal user may
   not want to handle a private key. The user decides.
 - Never start a key import on a remote host (cloud agent, SSH, CI). Never ask for, accept, or print a
-  private key in the conversation. In B3 the user types it at a hidden prompt of a script they run
-  themselves.
+  private key in the conversation. In B3 the user imports it into OWS themselves, in their own terminal,
+  and deletes it right after you've signed.
+- When B3 is an option, ask the user whether they know OWS (Open Wallet Standard). If not, explain it in
+  one sentence — a local, encrypted wallet vault that can sign without showing the key to the agent — and
+  give the official link: https://openwallet.sh
 
 ## Scripts
 
@@ -51,15 +56,16 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | Command | Who runs it | Purpose |
 |---|---|---|
 | `detect-host` | agent | host class, recommendation, all options |
-| `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); optional — the scripts bundle the OWS SDK |
+| `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); needed for B3 (the user imports their key with it), not for B2 |
 | `provision-agent [--name …]` | agent | create or reuse the agent's OWS wallet, print its address and balances |
-| `sign-eoa --chain C` | **user, own terminal** | B3: choose limits, type the key at a hidden prompt, 7702 upgrade, sign `positions` / `create` / `gas` |
+| `wallet-check --wallet W [--address A]` | agent | B3: is the user's key imported in OWS under W, and does it match their address (after import: present; after delete: absent) |
+| `sign-eoa --chain C --wallet W … --yes` | agent, after the user imported their key | B3: 7702 upgrade if needed, sign `positions` / `create` / `gas` with the limits collected in the conversation |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
 | `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
 | `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
 | `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas |
-| `revoke --chain C [--scopes …]` | **user, own terminal** | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
+| `revoke --chain C --wallet W [--scopes …]` | agent, after the user imported their key | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
 
 `--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
 chose for the session); read-only commands default to mainnet. Common flags: `--account <user EOA>`,
@@ -205,8 +211,8 @@ redemption draws from first. Only approve the user's own smart account.
 
 ## Revocation
 
-- B3: the user runs `revoke` in their own terminal (key at a hidden prompt, temporary vault): every
-  still-valid delegation of the chosen scopes — current and replaced — is disabled by the EOA itself.
+- B3: the user imports their key into OWS in their own terminal, the agent runs `revoke --wallet …`, the
+  user deletes the key (`operations/revoke-delegation.md`): every still-valid delegation of the chosen scopes — current and replaced — is disabled by the EOA itself.
   If the EOA has too little TRUST for the fees, the agent's wallet first sends it exactly what's needed.
   Don't stop the agent with a 7702 reset to address 0: it only suspends delegations (re-upgrading revives
   unrevoked ones) and left accounts unable to send transactions on Intuition testnet. `sign-eoa` lists every

@@ -4,7 +4,7 @@ import { delegationDomain } from "./delegation.js";
 import { FRAMEWORK, rpcUrl, type Network } from "./networks.js";
 
 export function publicClient(net: Network): PublicClient {
-  return createPublicClient({ chain: net.chain, transport: http(rpcUrl(net)) }) as PublicClient;
+  return createPublicClient({ chain: net.chain, transport: http(rpcUrl(net), { timeout: 30_000 }) }) as PublicClient;
 }
 
 /** Refuse to sign anything if the local EIP-712 domain does not match the deployed DelegationManager. */

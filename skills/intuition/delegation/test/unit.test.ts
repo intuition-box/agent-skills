@@ -54,7 +54,7 @@ test("every MultiVault scope pins the user and never uses an unbounded ValueLte"
 test("scope options are validated", () => {
   assert.throws(() => buildScope("positions", "b3", { account: USER, multiVault: MV, capWei: 0n, expiresAt: null, now: NOW }), /cap must be > 0/);
   assert.throws(() => buildScope("positions", "b3", { account: USER, multiVault: MV, capWei: null, expiresAt: NOW - 1, now: NOW }), /future/);
-  assert.throws(() => buildScope("gas", "b2", { account: USER, multiVault: MV, capWei: null, expiresAt: null, agent: AGENT, gasPeriodAmountWei: 1n, gasPeriodSeconds: 1, now: NOW }), /B3 only/);
+  assert.throws(() => buildScope("gas", "b2", { account: USER, multiVault: MV, capWei: null, expiresAt: null, agent: AGENT, gasPeriodAmountWei: 1n, gasPeriodSeconds: 1, now: NOW }), /only for your-own-wallet setups/);
   const gas = buildScope("gas", "b3", { account: USER, multiVault: MV, capWei: null, expiresAt: NOW + 10, agent: AGENT, gasPeriodAmountWei: parseEther("1"), gasPeriodSeconds: 604800, now: NOW });
   assert.equal(gas.caveats[0]!.enforcer, FRAMEWORK.enforcers.allowedTargets);
   assert.ok(gas.caveats[0]!.terms.toLowerCase().endsWith(AGENT.slice(2)), "gas only to the agent");
@@ -94,7 +94,7 @@ test("network resolution defaults to mainnet", () => {
 
 test("revert reasons are decoded", () => {
   const sel = keccak256(toHex("MultiVault_SenderNotApproved()")).slice(0, 10) as `0x${string}`;
-  assert.match(explainRevert(sel, "x"), /SenderNotApproved — B2/);
+  assert.match(explainRevert(sel, "x"), /SenderNotApproved — smart-account setup/);
   assert.equal(explainRevert("0x", "fallback"), "fallback");
 });
 

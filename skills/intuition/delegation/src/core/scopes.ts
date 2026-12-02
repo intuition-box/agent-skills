@@ -123,7 +123,7 @@ export function buildScope(scope: ScopeName, path: DelegationPath, o: ScopeOptio
       expiresAt: null,
     };
   } else {
-    if (path !== "b3") throw new Error("the gas scope is B3 only — B2 funds gas with an ERC-7715 budget");
+    if (path !== "b3") throw new Error("the gas refill permission exists only for your-own-wallet setups — smart-account setups fund gas with a MetaMask budget");
     if (!o.agent || !o.gasPeriodAmountWei || !o.gasPeriodSeconds) throw new Error("gas scope needs agent, amount and period");
     const start = o.gasStart ?? o.now ?? Math.floor(Date.now() / 1000);
     caveats.push(

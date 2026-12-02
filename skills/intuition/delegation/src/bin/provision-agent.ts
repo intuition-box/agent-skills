@@ -32,6 +32,6 @@ main(async () => {
     owsWallet: name,
     agent: address,
     balances,
-    next: "the agent needs a little TRUST for gas on the chosen chain (≈0.1 is plenty to start); B3 can add a recurring gas refill, B2 a 7715 budget",
+    next: "the agent needs a little TRUST for gas on the chosen chain (≈0.1 is plenty to start); a recurring gas refill or a MetaMask budget can keep it topped up",
   });
 });

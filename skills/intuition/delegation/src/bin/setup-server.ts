@@ -268,7 +268,7 @@ main(async () => {
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", () => resolve()));
   port = (server.address() as any).port;
   const pageUrl = `http://127.0.0.1:${port}/#t=${token}`;
-  log(`\nB2 setup page for Intuition ${net.name}: ${pageUrl}\nOpen it in the browser where MetaMask is installed. The server keeps running until the user clicks "I'm done" (or Ctrl-C).\n`);
+  log(`\nSmart-account setup page for Intuition ${net.name}: ${pageUrl}\nOpen it in the browser where MetaMask is installed. The server keeps running until the user clicks "I'm done" (or Ctrl-C).\n`);
   out({ status: "listening", chain: net.name, url: pageUrl, agent, createForSupported: createFor });
   if (!bool(args, "no-open")) {
     const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";

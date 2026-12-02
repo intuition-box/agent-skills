@@ -1,9 +1,10 @@
 /**
- * Revoke delegations on-chain. Always the user's decision; the agent can't revoke for them.
+ * Revoke delegations on-chain. Always the user's decision.
  *
- *  B3 — run by the user in their own terminal; asks for the private key at a hidden prompt (temporary
- *  vault, deleted at the end), like sign-eoa:
- *    node <skill>/delegation/run.mjs revoke --chain mainnet [--scope positions,create,gas]
+ *  B3 — the user imports their key into OWS in their own terminal (as for sign-eoa), the agent runs:
+ *    node <skill>/delegation/run.mjs revoke --chain mainnet --wallet intuition-signing [--scopes positions,create,gas]
+ *  then guides the user to `ows wallet delete`. Only the user decides to revoke; the agent can't do it
+ *  without the user's key.
  *  Disables every still-valid delegation of those scopes ever signed for this account (current and
  *  replaced ones), sent by the user's EOA (DelegationManager requires msg.sender == delegator).
  *
@@ -13,7 +14,8 @@
  *  B2 — revocation is signed by the smart account's owner in MetaMask, on the setup page
  *  (`run.mjs setup-server`). This command prints that instruction.
  *
- *  --wallet <ows wallet>   use an existing OWS wallet instead of the hidden prompt (advanced, tests)
+ *  --wallet <ows wallet>   the OWS wallet holding the user's key, imported by the user (default flow;
+ *                          without it the command reads the key at a hidden prompt, as a fallback)
  */
 import type { Address } from "viem";
 import { delegationManagerAbi } from "../core/abi.js";
@@ -44,7 +46,7 @@ main(async () => {
         return out({
           status: "action_required",
           path: "b2",
-          reason: "B2 permissions are revoked by the smart account's owner in MetaMask",
+          reason: "smart-account permissions are revoked by its owner in MetaMask, on the setup page",
           next: `node <skill>/delegation/run.mjs setup-server --chain ${net.name}  → "Manage or stop"`,
         });
   }
@@ -53,7 +55,7 @@ main(async () => {
     const account = wallet.address;
 
     const all: DelegationRecord[] = scopes.flatMap((sc) => loadHistory(net.chainId, account, sc)).filter((r) => r.path === "b3");
-    if (!all.length) fail("no_delegation", `no B3 delegations on record for ${account} on ${net.name}`);
+    if (!all.length) fail("no_delegation", `no permissions for your own wallet on record for ${account} on ${net.name}`);
     const valid = await stillValid(client, all);
     if (!valid.length) return out({ status: "ok", chain: net.name, account, results: {}, note: "nothing to revoke — every delegation on record is already revoked or expired" });
     const { results, sponsored, failed } = await revokeFromAccount(client, net, wallet, valid);
@@ -63,6 +65,7 @@ main(async () => {
       account,
       results,
       ...(sponsored ? { feesSponsoredByAgent: sponsored } : {}),
+      ...(wallet.ephemeral ? {} : { nextAfter: `the user deletes the imported key: ows wallet delete --wallet ${wallet.name} --confirm` }),
       ...(failed ? { next: "re-run revoke; if fees are the problem, send a little TRUST to the account" } : {}),
     });
   });

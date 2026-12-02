@@ -41,7 +41,7 @@ main(async () => {
   const need = async (scope: "positions" | "create" | "gas"): Promise<DelegationRecord> => {
     const rec =
       loadDelegation(net.chainId, account, scope) ??
-      fail("no_delegation", `no "${scope}" delegation for ${account} on ${net.name} — use B1 (unsigned tx) or set up B2/B3 first`);
+      fail("no_delegation", `no "${scope}" delegation for ${account} on ${net.name} — prepare a transaction for the user to sign instead, or set up the agent to act for them first`);
     const gate = await authorityGate(client, net, rec, agent);
     if (!gate.ok) fail(`authority_${gate.code}`, gate.reason, { scope, account });
     return rec;

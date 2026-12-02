@@ -42,6 +42,12 @@ For creating atoms, triples, depositing, or redeeming — requires a funded wall
 
 #### Who signs: B1 (default), or let the agent act for the user (B2 / B3)
 
+**B1, B2 and B3 are internal names for this file — never show them to the user.** Talk about the options
+in plain words: *"you sign each transaction yourself"* (B1), *"the agent acts for you through a smart
+account you set up in your browser with MetaMask"* (B2), *"the agent acts for you from your own wallet,
+set up with OWS in a few terminal commands"* (B3). Same for script output: present `detect-host` options
+by their `label`, never by `path`.
+
 Path B has three variants. **B1 is the default** and is exactly the flow above: you prepare an unsigned
 transaction and the user's own wallet signs it. Never switch away from B1 on your own.
 
@@ -53,8 +59,10 @@ Only when the user wants the agent to act **on their behalf** (or asks for it), 
    `node <skill>/delegation/run.mjs detect-host` (`<skill>` = this skill's directory) and present **all**
    options with the recommended one first:
    - **B2 — smart account, set up from a web page with MetaMask** (no terminal): `operations/delegation-setup-b2.md`
-   - **B3 — the user's own wallet, upgraded via EIP-7702 with OWS** (terminal; the user types their key at
-     a hidden prompt of a command they run themselves, never in the chat): `operations/delegation-setup-b3.md`
+   - **B3 — the user's own wallet, upgraded via EIP-7702 with OWS** (terminal; you collect the settings in
+     the chat, the user imports their key into OWS themselves, you sign, they delete it — the key never
+     enters the chat). Ask whether they know OWS; if not, link https://openwallet.sh:
+     `operations/delegation-setup-b3.md`
    - **B1** stays available.
    For an option that can't work where you run (`worksHere: false`), state its requirement and how to meet
    it, and keep B1 for the current task. Never hide an option.

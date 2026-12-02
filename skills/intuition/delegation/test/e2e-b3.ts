@@ -48,6 +48,11 @@ ows.importWalletPrivateKey("sign-me", pk.slice(2), undefined, env.OWS_VAULT_PATH
 await f.fund(user, LIVE ? "3" : "20");
 console.log(`  user ${user}\n  agent ${agent}`);
 
+const wc1 = run(env, "wallet-check", "--wallet", "sign-me", "--address", user);
+check("wallet-check confirms the imported key matches the user's address", wc1.present === true && wc1.matches === true, wc1);
+const wc2 = run(env, "wallet-check", "--wallet", "sign-me", "--address", agent);
+check("wallet-check flags a key that doesn't match", wc2.matches === false, wc2);
+
 // 2. sign (non-interactive) ---------------------------------------------------------------------
 const signed = run(env, "sign-eoa", "--wallet", "sign-me", "--cap-positions", "5", "--cap-create", "1", "--expiry-days", "30", "--gas-amount", "0.5", "--gas-days", "7", "--yes");
 check("sign-eoa upgrades and signs 3 delegations", signed.status === "ok" && signed.upgrade?.upgraded === true && Object.keys(signed.delegations ?? {}).length === 3, signed);
@@ -176,11 +181,18 @@ check("status: no older delegation still valid", Object.values(st2.accounts?.[0]
 const signNoChain = run({ ...env, INTUITION_CHAIN: "" }, "sign-eoa", "--wallet", "sign-me", "--cap-positions", "1", "--cap-create", "1", "--yes");
 check("sign-eoa requires --chain", signNoChain.status === "error" && signNoChain.code === "missing_argument", signNoChain);
 
+const signedOut = run(env, "sign-eoa", "--wallet", "sign-me", "--scopes", "positions", "--cap-positions", "1", "--expiry-days", "30", "--no-gas", "--yes");
+check("sign-eoa tells the agent to have the user delete the imported key", /ows wallet delete --wallet sign-me --confirm/.test(signedOut.next ?? ""), signedOut);
+
 // 8. live: return leftovers to the funder -------------------------------------------------------
 for (const name of ["sign-me", "e2e-agent"]) {
   const acct = owsToViemAccount(name, { chain: net.caip2, vaultPath: env.OWS_VAULT_PATH });
   const w = createWalletClient({ account: acct, chain: net.chain, transport: http(RPC) });
   await f.sweep({ address: acct.address, send: (to, value) => w.sendTransaction({ account: acct, chain: net.chain, to, value }) });
 }
+
+ows.deleteWallet("sign-me", env.OWS_VAULT_PATH);
+const wc3 = run(env, "wallet-check", "--wallet", "sign-me");
+check("after `ows wallet delete`, wallet-check reports it gone", wc3.present === false, wc3);
 
 done();

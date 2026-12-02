@@ -53,7 +53,7 @@ export function agentWalletClient(net: Network): { client: WalletClient; address
   if (cfg && cfg.owsWallet === name && cfg.address.toLowerCase() !== account.address.toLowerCase())
     throw new Error(`OWS wallet "${name}" is ${account.address}, but agent.json says ${cfg.address}`);
   return {
-    client: createWalletClient({ account, chain: net.chain, transport: http(rpcUrl(net)) }),
+    client: createWalletClient({ account, chain: net.chain, transport: http(rpcUrl(net), { timeout: 30_000 }) }),
     address: account.address,
   };
 }
@@ -106,7 +106,7 @@ export async function withUserWallet<T>(walletFlag: string | undefined, fn: (w: 
 /** Viem wallet client for the user's wallet (B3 setup/revoke only). */
 export function userWalletClient(net: Network, w: UserWallet) {
   const account = owsToViemAccount(w.name, { chain: net.caip2, passphrase: w.passphrase, vaultPath: w.vault });
-  return { client: createWalletClient({ account, chain: net.chain, transport: http(rpcUrl(net)) }), address: account.address };
+  return { client: createWalletClient({ account, chain: net.chain, transport: http(rpcUrl(net), { timeout: 30_000 }) }), address: account.address };
 }
 
 export function signTypedDataJson(w: UserWallet, net: Network, json: string): Hex {

@@ -49,9 +49,9 @@ const errorsAbi = parseAbi([
 ]);
 
 const HINTS: Record<string, string> = {
-  MultiVault_SenderNotApproved: "B2: the user's EOA has not approved the smart account for DEPOSIT on the MultiVault (setup page step 3)",
-  MultiVault_RedeemerNotApproved: "B2: the user's EOA has not approved the smart account for REDEMPTION on the MultiVault (setup page step 3)",
-  MultiVault_CreatorNotApproved: "B2: the user's EOA has not approved the smart account for CREATION on the MultiVault (approve type 7)",
+  MultiVault_SenderNotApproved: "smart-account setup: your wallet has not approved the smart account to deposit on the MultiVault (setup page, step 3)",
+  MultiVault_RedeemerNotApproved: "smart-account setup: your wallet has not approved the smart account to withdraw on the MultiVault (setup page, step 3)",
+  MultiVault_CreatorNotApproved: "smart-account setup: your wallet has not approved the smart account to create on the MultiVault (setup page, step 3)",
   MultiVault_SlippageExceeded: "price moved beyond the slippage bound — re-preview and retry, or widen --slippage",
   CannotUseADisabledDelegation: "the user revoked this delegation",
   InvalidDelegate: "the transaction was not sent by the delegate (agent) named in the delegation",

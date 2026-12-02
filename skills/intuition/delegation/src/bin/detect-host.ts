@@ -46,21 +46,21 @@ function classify(): { host: HostClass; why: string } {
 const { host, why } = classify();
 
 const B1 = {
-  path: "b1",
+  path: "b1", // internal id — never show it to the user; use the label
   label: "I sign each transaction myself",
   requirement: "a wallet that can sign the prepared transaction (any)",
   worksHere: true,
 };
 const B2 = {
   path: "b2",
-  label: "Act for me — set up from a web page with MetaMask (no terminal)",
+  label: "Let the agent act for me, with a smart account set up in my browser with MetaMask (no terminal)",
   requirement: "MetaMask in a browser on the same computer the agent runs on (the setup page is served on localhost)",
   worksHere: host !== "remote",
   howToMeet: host === "remote" ? "run the agent on your own computer (e.g. Claude Code or the desktop app with a local folder), then set up from there" : undefined,
 };
 const B3 = {
   path: "b3",
-  label: "Act for me — upgrade my own wallet with OWS (terminal)",
+  label: "Let the agent act for me, from my own wallet, set up with OWS (a few terminal commands)",
   requirement:
     "a terminal on the computer the agent runs on, to import your private key into OWS yourself (never typed in the chat; deleted right after)",
   worksHere: host !== "remote",
@@ -68,7 +68,7 @@ const B3 = {
     host === "remote"
       ? "only from a machine you control — importing your key here would put it on a remote server. Run the agent locally first."
       : host === "local-gui"
-        ? "open a terminal app on this computer; the agent gives you three commands to paste"
+        ? "open a terminal app on this computer; the agent gives you two short commands to paste (import your key into OWS, then delete it)"
         : undefined,
 };
 
@@ -80,7 +80,8 @@ main(async () => {
     host,
     why,
     recommended,
-    // Every option is always presented. `worksHere: false` means: explain `requirement` + `howToMeet`, offer B1 meanwhile.
+    // Every option is always presented, by its `label` — `path` / `recommended` are internal ids, never shown.
+    // `worksHere: false` means: explain `requirement` + `howToMeet`, and offer signing each transaction meanwhile.
     options: [B1, B2, B3],
     signals,
   });

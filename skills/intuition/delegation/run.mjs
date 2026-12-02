@@ -23,6 +23,7 @@ const COMMANDS = {
   "ensure-ows": ["src/bin/ensure-ows.ts"],
   "provision-agent": ["src/bin/provision-agent.ts"],
   "sign-eoa": ["src/bin/sign-eoa.ts"],
+  "wallet-check": ["src/bin/wallet-check.ts"],
   "setup-server": ["src/bin/setup-server.ts"],
   status: ["src/bin/status.ts"],
   revoke: ["src/bin/revoke.ts"],

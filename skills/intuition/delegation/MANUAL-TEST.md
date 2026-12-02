@@ -14,12 +14,14 @@ node run.mjs provision-agent                       # note the agent address
 node run.mjs setup-server --chain mainnet          # or --chain testnet; the page opens in the browser
 ```
 
-## B3 interactive check (also manual: it needs a terminal)
+## B3 with an agent (the conversation flow)
 
-`node run.mjs sign-eoa --chain testnet` with a throwaway key: limits are asked first with no default caps
-(Enter alone re-asks; `unlimited` asks for confirmation), the key prompt echoes nothing, the summary shows
-your address, and after the run no `intuition-signing-*` directory remains in the temp folder
-(`ls $TMPDIR | grep intuition-signing`). Then `node run.mjs revoke --chain testnet` the same way.
+Ask your agent to let it act for you, pick B3, and check that it:
+asks whether you know OWS (and links https://openwallet.sh if not); collects caps (no default), expiry and
+gas refill in the chat; gives you the one-line import command (the key isn't shown while you paste it);
+confirms the import with `wallet-check` against your address; signs; then asks you to run
+`ows wallet delete --wallet intuition-signing --confirm` and confirms it's gone. Your key must never appear
+in the conversation.
 
 ## Checklist
 

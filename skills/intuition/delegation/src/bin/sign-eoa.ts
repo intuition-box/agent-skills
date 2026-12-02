@@ -1,29 +1,32 @@
 /**
  * B3 setup — the user's own EOA acts as delegator after an EIP-7702 upgrade.
- * Run BY THE USER, in their own terminal (the agent gives them this one command):
  *
- *   node <skill>/delegation/run.mjs sign-eoa --chain mainnet
+ * Default flow (operations/delegation-setup-b3.md): the agent collects the limits in the conversation;
+ * the user imports their key into OWS themselves, in their own terminal (silent `read` + `ows wallet
+ * import`); the agent runs this command with `--wallet <name> --yes` and the limits as flags; then guides
+ * the user to `ows wallet delete`. The key never passes through the conversation.
  *
- * The script asks for the limits first, then for the private key at a hidden prompt. The key is
- * imported into a throwaway OWS vault in a fresh temp directory, used to sign, and the directory is
- * deleted when the script ends — even on error. It never reaches the agent's vault, the environment,
- * the chat, or any file that outlives the run.
+ *   node <skill>/delegation/run.mjs sign-eoa --chain mainnet --wallet intuition-signing \
+ *     --cap-positions 5 --cap-create 1 --expiry-days 30 --gas-amount 1 --gas-days 7 --yes [--revoke-previous]
  *
- * Steps: domain check → limits → key → 7702 upgrade to EIP7702StatelessDeleGator if needed
- * (authorization signed by the user, transaction paid by the agent) → sign each scope with OWS →
- * verify (struct hash vs chain, ECDSA signer, ERC-1271) → save → offer to revoke the delegations these
- * replace (they stay valid on-chain otherwise).
+ * Fallback when the OWS CLI can't be installed: run without --wallet in a terminal; the command asks for
+ * the limits and reads the key at a hidden prompt into a temporary encrypted vault deleted at the end.
+ *
+ * Steps: preflight (account kind, agent gas) → earlier still-valid delegations (revoked with
+ * --revoke-previous: before the upgrade if one is needed, else after the new ones are saved) → 7702
+ * upgrade to EIP7702StatelessDeleGator if needed (authorization signed by the user's key, transaction paid
+ * by the agent) → sign each scope with OWS → verify (struct hash vs chain, ECDSA signer, ERC-1271) → save.
  *
  * Flags:
- *   --scopes positions,create[,gas]       which delegations to sign (default positions,create; gas is proposed)
+ *   --wallet <ows wallet>                 the OWS wallet holding the user's key (imported by the user)
+ *   --scopes positions,create[,gas]       default positions,create (+ gas when --gas-amount is given)
  *   --cap-positions <TRUST|unlimited>     cumulative TRUST the agent may deposit — required, no default
  *   --cap-create <TRUST|unlimited>        cumulative TRUST the agent may spend creating — required, no default
  *   --expiry-days <n|none>                default 30
  *   --gas-amount <TRUST> --gas-days <n>   recurring refill of the agent's gas (proposed: 1 TRUST / 7 days)
- *   --no-gas                              don't set up the refill
- *   --wallet <ows wallet>                 use an existing OWS wallet instead of the hidden prompt (advanced, tests)
- *   --yes                                 only with --wallet: skip prompts (all limits must be flags)
- *   --revoke-previous                     only with --yes: revoke the delegations this run replaces
+ *   --no-gas                              no refill
+ *   --yes                                 non-interactive (with --wallet): every limit must be a flag
+ *   --revoke-previous                     revoke earlier still-valid delegations of this account
  */
 import type { Address } from "viem";
 import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
@@ -88,8 +91,8 @@ async function preflight(net: Network, account: Address): Promise<boolean> {
   const kind = await accountKind(client, account);
   if (kind === "7702-delegator") return false;
   if (kind === "7702-other")
-    fail("account_delegated_elsewhere", `${account} already delegates (EIP-7702) to another contract — not overwriting it. Use B2 for this account.`);
-  if (kind !== "eoa") fail("not_an_eoa", `${account} is a contract (${kind}); B3 needs a plain EOA — use B2`);
+    fail("account_delegated_elsewhere", `${account} already delegates (EIP-7702) to another contract — not overwriting it. Use the smart-account setup (browser + MetaMask) for this account instead.`);
+  if (kind !== "eoa") fail("not_an_eoa", `${account} is a contract (${kind}); this setup needs a regular wallet — use the smart-account setup (browser + MetaMask)`);
   const agent = agentWalletClient(net);
   if ((await client.getBalance({ address: agent.address })) < (await upgradeFee(net)))
     fail("agent_no_gas", `the agent ${agent.address} pays for the upgrade but has too little TRUST on ${net.name} — send it ~0.1 first. Nothing was changed.`);
@@ -141,7 +144,7 @@ main(async () => {
   if (!agentCfg) fail("no_agent", "run provision-agent first (it creates the agent wallet the delegations are granted to)");
   const agent = agentCfg!.address;
 
-  log(`\nB3 setup on Intuition ${net.name} (chain ${net.chainId}) — agent ${agent}\n`);
+  log(`\nSetting up your own wallet on Intuition ${net.name} (chain ${net.chainId}) — agent ${agent}\n`);
   await assertDomain(client, net);
 
   // What to sign ----------------------------------------------------------------------------
@@ -336,7 +339,8 @@ main(async () => {
       revokedPrevious,
       ...(Object.values(revokeResults).some((v) => v.startsWith("FAILED")) ? { revokeFailures: revokeResults } : {}),
       ...(sponsoredFees ? { feesSponsoredByAgent: sponsoredFees } : {}),
-      keyHandling: wallet.ephemeral ? "temporary vault, deleted" : `existing OWS wallet "${wallet.name}"`,
+      keyHandling: wallet.ephemeral ? "temporary vault, deleted" : `OWS wallet "${wallet.name}" — still imported`,
+      ...(wallet.ephemeral ? {} : { next: `the user deletes the imported key: ows wallet delete --wallet ${wallet.name} --confirm` }),
     });
   });
 });
