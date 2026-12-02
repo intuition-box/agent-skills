@@ -13,7 +13,20 @@ versioned section as part of the release PR.
 
 ### Added
 
+- intuition: opt-in delegated writes, so the agent can act on the user's behalf through scoped ERC-7710 delegations (MetaMask Delegation Framework v1.3.0). At the first write of a session the agent asks who signs, recommending that it acts on the user's behalf; unsigned transactions the user signs (B1) remain the fallback.
+  - B2: a smart account owned by the user's MetaMask EOA, set up from a local web page (create, approve on the MultiVault, sign permissions, fund with an ERC-7715 recurring budget or transfers, revoke/exit).
+  - B3: the user's own EOA upgraded with EIP-7702; the agent collects the limits in the conversation, the user runs one line in their own terminal that imports their key with the OWS CLI, signs — showing the permissions decoded from the exact data to sign plus a safety check, and signing only after they type yes — and deletes the key; the agent doesn't touch OWS until they're done; replaced delegations can be revoked in the same run; optional recurring gas refill for the agent; `revoke` sponsors the fees from the agent when the account can't pay.
+  - Scopes `positions` (deposit/withdraw, receiver pinned to the user) and `create` (atoms/triples; creator pinned to the user where `createAtomsFor` exists); spending limits chosen from presets priced with live costs (Monthly — recommended, Quick test, Unlimited, Custom amounts described by what they allow; `caps` command), expiry 30 days by default.
+  - B2 funding: two ERC-7715 recurring budgets (smart account; agent gas), each verified to pay only one address.
+  - `delegation/run.mjs` scripts: `detect-host`, `ensure-ows`, `provision-agent`, `sign-eoa`, `setup-server`, `deposit`, `withdraw`, `create-atoms`, `create-triples`, `fund`, `refill-gas`, `status`, `revoke`. Pinned dependencies installed on first use into `~/.intuition/runtime/`.
+  - Authority gate before every delegated write; on-chain verification before storing any delegation.
+  - New docs: `reference/delegation.md`, `reference/delegation-authority.md`, `operations/delegated-write.md`, `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/revoke-delegation.md`.
+  - Tests: unit tests, end-to-end B2/B3 suites (anvil forks of both chains, and live testnet) including on-chain drain attempts.
+
 ### Changed
+
+- intuition: `operations/approve.md` documents the `CREATION` approval bit (`4`–`7`) and `createAtomsFor` / `createTriplesFor`, present on mainnet and absent on testnet as of November 2026, with a probe.
+- intuition: `SKILL.md` Path B explains the B1/B2/B3 choice; new invariants 14–16 (B1 default, delegated writes credit the user, keys stay with their owners).
 
 ### Fixed
 

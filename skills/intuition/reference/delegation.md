@@ -1,0 +1,272 @@
+# Delegated Writes (ERC-7710) — Reference
+
+Opt-in paths that let the agent **act on the user's behalf** instead of only preparing unsigned
+transactions. **B1 / B2 / B3 are internal names — never show them to the user**; say "you sign each
+transaction yourself", "the agent acts for you through a smart account set up in your browser with
+MetaMask", "the agent acts for you from your own wallet, set up with OWS". Built on the MetaMask Delegation Framework v1.3.0, deployed on both Intuition chains.
+
+Acting on the user's behalf is the **recommended** option the agent offers first; **B1** (the agent
+prepares an unsigned transaction and the user signs it) is the fallback. Delegation is used only when the
+user said yes to acting on their behalf and a valid delegation is on record. Never fall back silently from one path to another; tell the user.
+
+| Path | Who signs the delegation | Who pays TRUST | Who receives positions / redeemed TRUST / created terms | Setup | Revoke |
+|---|---|---|---|---|---|
+| **B1** (default) | — | the user, per transaction | the user | none | — |
+| **B2** smart account | Hybrid smart account owned by the user's MetaMask EOA | the smart account | the user's EOA (receiver/creator pinned + MultiVault `approve`) — creator is the smart account where `createAtomsFor` doesn't exist | local web page + MetaMask (`operations/delegation-setup-b2.md`) | owner, from the page (UserOp) |
+| **B3** own EOA | the user's EOA, upgraded with EIP-7702 | the user's EOA | the user's EOA | one command in the user's own terminal (`operations/delegation-setup-b3.md`) | the user, `revoke` command |
+
+The agent always pays gas from its own OWS wallet (default name `intuition-agent`), and can top itself up
+from a B3 `gas` delegation or a B2 ERC-7715 gas budget.
+
+**Settle it first, once per session.** As soon as a request will lead to a write — right after the
+network, before searching the graph or planning the write — check `status`: an active delegation that
+covers the action is used without asking. Otherwise ask the user whether the agent should act on their
+behalf — the first, recommended option — or they sign each transaction themselves, and run the setup now
+if they choose the former. Their answer holds for the session;
+delegations, once set up, hold until they expire or are revoked.
+
+## Choosing a path — detect, recommend, never hide
+
+Run `node <skill>/delegation/run.mjs detect-host` before asking. It returns `host`
+(`local-terminal | local-gui | remote | unknown-local`), a `recommended` path and **all three options**,
+each with `worksHere`, `requirement` and `howToMeet`.
+
+- Present every option. For an option with `worksHere: false`, explain its requirement and how to meet
+  it (e.g. "run the agent on your own computer"), and offer B1 for the current task meanwhile.
+- Setup questions (permissions, caps, expiry, gas refill, …) are asked with the interactive question tool
+  (`AskUserQuestion`), one question per call, waiting for each answer — never as plain text or a list
+  (`operations/delegation-setup-b3.md` step 2).
+- The host only pre-selects the recommendation. A desktop-app user may be an engineer; a terminal user may
+  not want to handle a private key. The user decides.
+- Never start a key import on a remote host (cloud agent, SSH, CI). Never ask for, accept, or print a
+  private key in the conversation. In B3 the user imports it into OWS themselves, in their own terminal,
+  and deletes it right after you've signed.
+- When B3 is an option, ask the user whether they know OWS (Open Wallet Standard). If not, explain it in
+  one sentence — a local, encrypted wallet vault that can sign without showing the key to the agent — and
+  give the official link: https://openwallet.sh
+
+## Scripts
+
+`<skill>` is the directory that contains this skill's `SKILL.md` (the folder you loaded this file from).
+All delegated actions go through `node <skill>/delegation/run.mjs <command>` (Node ≥ 20.6). On first use it
+copies the scripts to `~/.intuition/runtime/` and installs their pinned dependencies from the committed
+lockfile (≈ 20 s, needs npm registry access).
+
+**Output contract.** Every command prints exactly **one JSON object on stdout** (progress goes to stderr).
+`status` is one of `ok`, `success` (transaction mined), `simulated` (`--dry-run`), `partial` (some revocations
+failed), `action_required`, `missing` / `outdated` / `installed` (`ensure-ows`), or `error` with `code` and
+`reason`. Exception: `setup-server` prints `listening` when it starts and `ok` when it stops — run it in the
+background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsigned transaction for it.
+
+| Command | Who runs it | Purpose |
+|---|---|---|
+| `detect-host` | agent | host class, recommendation, all options |
+| `ensure-ows [--install]` | agent | check / install the OWS CLI (`npm install -g --ignore-scripts @open-wallet-standard/core@1.4.5`); needed for B3 (the user imports their key with it), not for B2 |
+| `provision-agent [--name …]` | agent | create or reuse the agent's OWS wallet, print its address and balances |
+| `caps --chain C [--create X] [--deposit Y]` | agent | spending-limit options priced with live costs: Monthly (Recommended), Quick test, Unlimited, Custom amounts — each with what it allows ("about 20 atoms or claims") |
+| `wallet-check --wallet W [--address A]` | agent, only after the user says the one-liner is done | B3: confirms the user's key is gone from OWS (`present: false`) |
+| `sign-eoa --chain C --wallet W …` | **the user, in their terminal**, inside the one-line import → sign → delete the agent builds | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
+| `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
+| `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
+| `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
+| `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
+| `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas |
+| `revoke --chain C --wallet W [--scopes …]` | **the user, in their terminal**, inside the one-line import → revoke → delete | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
+
+`--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
+chose for the session); read-only commands default to mainnet. Common flags: `--account <user EOA>`,
+`--dry-run` (simulate only).
+
+Environment: `INTUITION_HOME` (state root, default `~/.intuition`), `INTUITION_AGENT_WALLET` (agent wallet
+name), `INTUITION_AGENT_PASSPHRASE` (if the agent wallet was created with one — recommended on shared
+machines), `OWS_VAULT_PATH` (custom OWS vault), `INTUITION_RPC_URL` (RPC override, e.g. a fork).
+
+Local state (no keys): `agent.json`, `delegations/<chainId>/<account>/<scope>.json` (current),
+`…/history/<scope>-<hash>.json` (every delegation ever signed, so replaced ones stay revocable),
+`…/budget-7715-<smart-account|gas>.json`. Changing the agent wallet (`provision-agent --name other`)
+makes every existing delegation unusable (`authority_wrong_delegate`) — set up again.
+
+## Scopes
+
+One delegation per scope, so the user can revoke one without the other. The agent is the only `delegate`;
+authority is root.
+
+| Scope | Target | Methods | Pin (AllowedCalldata, offset 4) | Spending limit |
+|---|---|---|---|---|
+| `positions` | MultiVault | `deposit`, `depositBatch`, `redeem`, `redeemBatch` | `receiver == user EOA` | cumulative cap on TRUST deposited (redeems carry no value, so they aren't counted) |
+| `create` (B3) | MultiVault | `createAtoms`, `createTriples` | — (msg.sender is the user's EOA) | cumulative cap |
+| `create` (B2, chain has `createAtomsFor`) | MultiVault | `createAtomsFor`, `createTriplesFor` | `creator == user EOA` | cumulative cap |
+| `create` (B2, chain without `createAtomsFor`) | MultiVault | `createAtoms`, `createTriples` | — (creator is the smart account) | cumulative cap |
+| `gas` (B3 only) | the agent address | none (`ExactCalldata == 0x`, plain transfer) | target *is* the recipient | `NativeTokenPeriodTransfer`, recommended 1 TRUST / 7 days |
+
+Every scope gets the chosen expiry (`TimestampEnforcer`, recommended **30 days**), the gas refill included.
+Spending limits are chosen from presets priced with the chain's live costs (`caps`): **Monthly**
+(recommended — intense use for a month, expires after 30 days), **Quick test** (about 5 claims, 7 days),
+**Unlimited** (confirmed explicitly), or **Custom** amounts, each described by what it allows.
+
+Never emitted: an empty caveat list, `ValueLteEnforcer` with a huge value, `ANY_DELEGATE`, a MultiVault
+scope without the receiver/creator pin (except the B2-without-`createFor` case above), redelegations.
+
+### What the limits guarantee — and what they don't
+
+Guaranteed on-chain:
+
+- Shares and redeemed TRUST can only be credited to the user's EOA; created terms are attributed to the
+  user (or, in B2 without `createFor`, to the user's smart account). Nothing can be *sent* to the agent or a
+  third party: other methods, other contracts and plain transfers are rejected.
+- Total TRUST deposited / spent on creation stays under the cap; nothing works after expiry or revocation.
+- The B3 `gas` delegation pays only the agent, within its per-period allowance. Each B2 budget pays only
+  its one address (the smart account, or the agent).
+
+Not guaranteed — the residual risk the user accepts, bounded by the cap, expiry and revocation:
+
+- **Which term, which curve, which price.** Value can still be lost to bonding-curve pricing and fees, which
+  go to other holders of the vault: e.g. depositing into a term someone pumped, on a progressive curve,
+  then exiting after them. A manipulated agent (prompt injection through search results or atom data) can
+  be steered into this. Hence the agent rules in `operations/delegated-write.md`: terms only from trusted
+  intent, default curve unless the user asks, slippage bounds from previews.
+- **Withdrawals aren't capped.** The agent can withdraw any position of the account (B3: all of the EOA's;
+  B2: all positions the approval covers), each exit paying exit fees, and can flip a public stance
+  (withdraw a FOR, deposit an AGAINST) within the deposit cap.
+
+Tell the user both lists at setup, in plain words.
+
+### B2 creation attribution
+
+Where the MultiVault has `createAtomsFor` / `createTriplesFor` (mainnet as of November 2026), B2 creations
+are attributed to the user's EOA via the `CREATION` approval bit (`approve(smartAccount, 7)`). Where it does
+not (testnet as of November 2026), terms created in B2 show the **smart account** as creator. Tell the user
+this is not an issue for attestation: what signals a user's endorsement is **stake**, not creation.
+Creating with the minimum cost only registers the term; the agent's following deposit (receiver = EOA)
+makes the user the first real staker. For that reason `create-* --deposit` is refused in that case (the
+extra deposit would credit the smart account). `status` reports `createForSupported` — always probe,
+never assume per network.
+
+## Funding
+
+| | B2 | B3 |
+|---|---|---|
+| Spending money | smart account balance — recurring 7715 **smart-account budget** (payee locked to the smart account) or transfers | the user's EOA balance |
+| Agent gas | recurring 7715 **gas budget** (payee locked to the agent) or a transfer | recurring `gas` delegation (only to the agent) or a transfer |
+
+The page requests a budget only when MetaMask can restrict its payee; the server stores it only if the
+signed permission itself proves the single-payee restriction (an AllowedTargets caveat with exactly that
+address) and a periodic limit. Otherwise use transfers.
+
+Before each action the agent checks its own gas; below 0.05 TRUST it refills min(0.2 TRUST, what the period
+still allows) from the gas delegation / gas budget. A refill is a transaction too: with (almost) no gas
+the agent can't refill itself — `agent_no_gas`, ask the user to send it a little TRUST. For B2 the remaining period allowance is read from
+the gas budget's own periodic caveat.
+
+## Contract addresses (both chains)
+
+v1.3.0, identical CREATE2 addresses on 1155 and 13579 (source: `@metamask/delegation-deployments` 2.1.0;
+bytecode verified on both chains). DelegationManager `VERSION()` = `1.3.0`.
+
+| Contract | Address |
+|---|---|
+| DelegationManager | `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` |
+| EIP7702StatelessDeleGator (impl) | `0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B` |
+| HybridDeleGator (impl) | `0x48dBe696A4D990079e039489bA2053B36E8FFEC4` |
+| SimpleFactory | `0x69Aa2f9fe1572F1B640E1bbc512f5c3a734fc77c` |
+| EntryPoint v0.7 | `0x0000000071727De22E5E9d8BAf0edAc6f37da032` |
+| AllowedTargetsEnforcer | `0x7F20f61b1f09b08D970938F6fa563634d65c4EeB` |
+| AllowedMethodsEnforcer | `0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5` |
+| AllowedCalldataEnforcer | `0xc2b0d624c1c4319760C96503BA27C347F3260f55` |
+| ExactCalldataEnforcer | `0x99F2e9bF15ce5eC84685604836F71aB835DBBdED` |
+| NativeTokenTransferAmountEnforcer | `0xF71af580b9c3078fbc2BBF16FbB8EEd82b330320` |
+| NativeTokenPeriodTransferEnforcer | `0x9BC0FAf4Aca5AE429F4c06aEEaC517520CB16BD9` |
+| TimestampEnforcer | `0x1046bb45C8d673d4ea75321280DB34899413c069` |
+| ValueLteEnforcer | `0x92Bf12322527cAA612fd31a0e810472BBB106A8F` |
+
+`0xA9BC…`, sometimes quoted for NativeTokenTransferAmountEnforcer, has **no code** on Intuition. Do not use it.
+
+### Caveat terms formats
+
+| Enforcer | Terms |
+|---|---|
+| AllowedTargets | packed 20-byte addresses |
+| AllowedMethods | packed 4-byte selectors |
+| AllowedCalldata | `uint256 startIndex ‖ expected bytes` (receiver/creator pin: `4 ‖ pad32(account)`) |
+| ExactCalldata | the exact calldata (`0x` = plain transfer only) |
+| NativeTokenTransferAmount | `uint256 allowance` — cumulative `execution.value` over all redemptions |
+| NativeTokenPeriodTransfer | `uint256 periodAmount ‖ uint256 periodDuration ‖ uint256 startDate` |
+| Timestamp | `uint128 validAfter ‖ uint128 validBefore` (0 = unset, bounds exclusive, compared to `block.timestamp`) |
+
+Each scope includes enforcers that accept only single-call, default-execution mode, so batch execution
+modes are rejected.
+
+## EIP-712
+
+Domain: `{ name: "DelegationManager", version: "1", chainId, verifyingContract: DelegationManager }`.
+The signed `Caveat` type has two fields, `(address enforcer, bytes terms)`; `args` is **not signed** and must
+not carry scope. Before every signature the scripts compare the local domain hash with `getDomainHash()`.
+The struct hash equals `getDelegationHash(delegation)` and is the key of `disabledDelegations` (revocation).
+
+Redemption: the agent calls `DelegationManager.redeemDelegations([permissionContext], [0x00…00],
+[abi.encodePacked(target, value, callData)])`. `permissionContext = abi.encode(Delegation[])`, leaf first.
+
+## MultiVault approvals used by B2
+
+`approve(address sender, uint8 type)` is a bitmask: `1` deposit, `2` redemption, `4` creation (only where
+`createAtomsFor` exists), `3` deposit+redemption, `7` all. Last write wins. B2 grants `7` where creation-for
+is supported, else `3`; the page's "Remove MultiVault approval" sends `0`. See `operations/approve.md`.
+
+Approving an account hands it control over the receiver's position, not just the right to add to it: on
+curves with a deposit fee hook, a delegated deposit can open a higher-tier lot that the receiver's next
+redemption draws from first. Only approve the user's own smart account.
+
+## Revocation
+
+- B3: the user imports their key into OWS in their own terminal, the agent runs `revoke --wallet …`, the
+  user deletes the key (`operations/revoke-delegation.md`): every still-valid delegation of the chosen scopes — current and replaced — is disabled by the EOA itself.
+  If the EOA has too little TRUST for the fees, the agent's wallet first sends it exactly what's needed.
+  Don't stop the agent with a 7702 reset to address 0: it only suspends delegations (re-upgrading revives
+  unrevoked ones) and left accounts unable to send transactions on Intuition testnet. `sign-eoa` lists every
+  still-valid earlier delegation whenever it upgrades an account (e.g. after a wallet reset it), and
+  recommends revoking them.
+- B2: on the setup page — revoke each permission (owner-signed UserOp, submitted by the owner's EOA, fee
+  pre-deposited to the EntryPoint by the EOA), remove the MultiVault approval, withdraw the smart
+  account's TRUST. Budgets are revoked in MetaMask → Permissions.
+- Re-signing a scope does not disable the previous delegation: B3 `sign-eoa` lists every still-valid
+  earlier delegation of the account and recommends revoking them; `status` shows `olderStillValid` per scope.
+- Expiry: delegations die on their own at `validBefore`.
+
+The agent cannot revoke on the user's behalf, by design.
+
+## Errors
+
+| `code` | Meaning | What to do |
+|---|---|---|
+| `no_delegation` | no delegation on record for this account / scope / chain | B1, or offer B2/B3 setup |
+| `authority_revoked` | the user revoked it | stop; tell the user; B1 for this task |
+| `authority_expired` | past `validBefore` (chain time) | offer to renew (B3: `sign-eoa`; B2: setup page) |
+| `authority_not_executable` | delegator isn't the expected account kind (B3 EOA no longer upgraded, B2 account missing) | stop; set up again if the user wants |
+| `authority_wrong_delegate` | delegation is for another agent wallet | the agent wallet changed; set up again |
+| `authority_tampered`, `authority_wrong_chain`, `authority_wrong_manager`, `authority_unsupported_chain` | the local record doesn't match / was edited | stop; set up again |
+| `authority_paused` | DelegationManager redemptions paused | wait; B1 meanwhile |
+| `cap_exceeded` | the cumulative cap would be exceeded (`left` in the output) | tell the user what's left |
+| `insufficient_funds` | delegator balance too low | B2: `fund --to smart-account` or ask for a transfer; B3: ask the user |
+| `agent_no_gas` | the agent can't pay even a refill | ask the user to send it ≈ 0.1 TRUST |
+| `no_budget`, `payee_not_allowed`, `no_smart_account` | B2 funding not set up / not allowed for that address | page → step 5, or a transfer |
+| `deposit_would_go_to_smart_account` | `--deposit` at creation in B2 without `createFor` | create at minimum cost, then `deposit` |
+| `term_not_found`, `atom_exists`, `triple_exists` | creation / deposit preconditions | create the atom first / deposit into the existing term |
+| `zero_shares`, `no_shares`, `too_many_shares` | preview / balance preconditions | adjust the amount |
+| `simulation_failed` | the redemption would revert; `reason` is decoded | enforcer reason → outside the grant, never work around it; MultiVault reason → fix the input |
+| `reverted` | mined but reverted | report the tx; re-check `status` |
+| `missing_argument`, `bad_argument`, `bad_command` | wrong invocation | fix the call |
+| `needs_terminal`, `cancelled`, `bad_key` | B3 signing must be run by the user in a terminal | give the user the command |
+| `verify_failed`, `upgrade_failed`, `upgrade_reverted`, `account_delegated_elsewhere`, `not_an_eoa` | B3 setup refused | read `reason`; B2 for contract accounts |
+| `unsafe_delegation` | the pre-signing safety check found a permission not locked to the user's wallet | report it; never work around it |
+| `revoke_incomplete` | `sign-eoa` couldn't revoke every delegation an upgrade would revive, so it didn't upgrade | read `results`; run `sign-eoa` again |
+| `no_gas` | neither the account nor the agent can pay the revocation fees | the user sends a little TRUST to their account, then re-runs the command that failed (`revoke` or `sign-eoa`, as the message says) |
+| `account_changed` | the account's code changed between the checks and the upgrade | re-run `sign-eoa`; nothing was upgraded |
+| `status: "partial"` (from `revoke`) | some revocations failed | read `results`; run `revoke` again |
+| `no_agent`, `install_failed`, `node_too_old` | environment | `provision-agent`; network access; Node ≥ 20.6 |
+| `unexpected` | unhandled error | report `reason` |
+
+Common decoded reasons: `AllowedCalldataEnforcer:invalid-calldata` (receiver/creator not the user),
+`AllowedMethodsEnforcer:method-not-allowed`, `AllowedTargetsEnforcer:target-address-not-allowed`,
+`NativeTokenTransferAmountEnforcer:allowance-exceeded`, `TimestampEnforcer:expired-delegation`,
+`NativeTokenPeriodTransferEnforcer:transfer-amount-exceeded`, `MultiVault_SenderNotApproved` /
+`RedeemerNotApproved` / `CreatorNotApproved` (B2 approval missing), `CannotUseADisabledDelegation` (revoked).

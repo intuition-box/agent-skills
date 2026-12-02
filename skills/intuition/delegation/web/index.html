@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Setup — Intuition</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Let your agent act on Intuition for you</h1>
+        <p class="lede">
+          Your agent will deposit, withdraw and create atoms and triples for your account, within limits you choose. You
+          sign each step in MetaMask. You can revoke everything from this page at any time.
+        </p>
+        <dl class="facts">
+          <div><dt>Network</dt><dd id="net">—</dd></div>
+          <div><dt>Agent</dt><dd id="agent" class="mono">—</dd></div>
+          <div><dt>Your account</dt><dd id="account" class="mono">not connected</dd></div>
+          <div><dt>Smart account</dt><dd id="smart" class="mono">—</dd></div>
+        </dl>
+      </header>
+
+      <p id="fatal" class="banner error" hidden></p>
+
+      <section class="step" id="s1">
+        <h2><span class="n">1</span> Connect MetaMask</h2>
+        <p>Connects your wallet and switches it to the Intuition network.</p>
+        <button id="connect" type="button">Connect</button>
+        <p class="status" id="s1-status"></p>
+      </section>
+
+      <section class="step" id="s2">
+        <h2><span class="n">2</span> Create your smart account</h2>
+        <p>
+          A small contract that you own. The agent acts through it, so your own wallet never hands out its keys. Its
+          address is fixed before it exists, so you can check it first.
+        </p>
+        <button id="deploy" type="button" disabled>Create smart account</button>
+        <p class="status" id="s2-status"></p>
+      </section>
+
+      <section class="step" id="s3">
+        <h2><span class="n">3</span> Let it stake for you</h2>
+        <p id="approve-text">
+          Your account approves the smart account on the Intuition MultiVault, so deposits and withdrawals it makes land
+          on <strong>your</strong> account.
+        </p>
+        <button id="approve" type="button" disabled>Approve</button>
+        <p class="status" id="s3-status"></p>
+      </section>
+
+      <section class="step" id="s4">
+        <h2><span class="n">4</span> Choose what the agent may do</h2>
+        <fieldset>
+          <label class="check"><input type="checkbox" id="scope-positions" checked /> Deposit and withdraw — shares and withdrawn TRUST always go to your account</label>
+          <label class="row">Max total TRUST it may deposit <input id="cap-positions" inputmode="decimal" placeholder="e.g. 50" /></label>
+          <label class="check small"><input type="checkbox" id="nocap-positions" /> No limit (only revoking stops it)</label>
+        </fieldset>
+        <fieldset>
+          <label class="check"><input type="checkbox" id="scope-create" checked /> Create atoms and triples</label>
+          <label class="row">Max total TRUST it may spend creating <input id="cap-create" inputmode="decimal" placeholder="e.g. 5" /></label>
+          <label class="check small"><input type="checkbox" id="nocap-create" /> No limit</label>
+          <p class="note" id="create-note"></p>
+        </fieldset>
+        <fieldset>
+          <label class="row">Permissions expire after <input id="expiry" inputmode="numeric" /> days</label>
+          <label class="check small"><input type="checkbox" id="noexpiry" /> Never expire (only revoking stops them)</label>
+        </fieldset>
+        <ul id="sign-summary" class="records"></ul>
+        <button id="sign" type="button" disabled>Sign in MetaMask</button>
+        <p class="status" id="s4-status"></p>
+      </section>
+
+      <section class="step" id="s5">
+        <h2><span class="n">5</span> Fund your smart account and the agent</h2>
+        <p>
+          The smart account pays for what the agent deposits and creates. The agent needs a little TRUST to pay network
+          fees.
+        </p>
+        <div class="choice recommended">
+          <h3>Recommended: recurring budgets</h3>
+          <p>
+            MetaMask lets the agent claim up to a fixed amount per period from your account. Two separate budgets, each
+            able to pay <strong>only one address</strong>: one tops up your smart account, the other pays the agent's
+            network fees. Nothing moves until it is needed; you can stop them in MetaMask at any time.
+          </p>
+          <label class="row">TRUST per period for the smart account <input id="budget-amount" inputmode="decimal" placeholder="e.g. 10" /></label>
+          <label class="row">TRUST per period for fees <input id="gas-amount" inputmode="decimal" value="0.5" /></label>
+          <label class="row">Period, in days <input id="budget-days" inputmode="numeric" value="7" /></label>
+          <label class="row">Budgets end after, in days <input id="budget-expiry" inputmode="numeric" value="90" /></label>
+          <button id="budget" type="button" disabled>Grant budgets in MetaMask</button>
+          <p class="status" id="budget-status"></p>
+        </div>
+        <div class="choice">
+          <h3>Or transfer once</h3>
+          <label class="row">TRUST to the smart account <input id="fund-smart" inputmode="decimal" placeholder="e.g. 10" /></label>
+          <button id="send-smart" type="button" disabled>Send</button>
+          <label class="row">TRUST to the agent (fees) <input id="fund-agent" inputmode="decimal" value="0.2" /></label>
+          <button id="send-agent" type="button" disabled>Send</button>
+          <p class="status" id="fund-status"></p>
+        </div>
+      </section>
+
+      <section class="step" id="s6">
+        <h2><span class="n">6</span> Manage or stop</h2>
+        <p>Everything here is signed by you in MetaMask. The agent cannot undo it.</p>
+        <ul id="records" class="records"></ul>
+        <div class="row-buttons">
+          <button id="revoke-approval" type="button" class="secondary" disabled>Remove MultiVault approval</button>
+          <button id="withdraw" type="button" class="secondary" disabled>Withdraw TRUST from smart account</button>
+          <button id="refresh" type="button" class="secondary" disabled>Refresh</button>
+        </div>
+        <p class="note">To stop the recurring budgets, open MetaMask → Permissions and remove them.</p>
+        <p class="status" id="s6-status"></p>
+        <button id="done" type="button" class="secondary">I'm done — close setup</button>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

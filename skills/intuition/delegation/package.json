@@ -1,0 +1,24 @@
+{
+  "name": "intuition-delegation",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Opt-in delegated writes (ERC-7710) for the Intuition skill: B2 smart account and B3 EIP-7702 EOA paths.",
+  "type": "module",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@metamask/smart-accounts-kit": "2.0.0",
+    "@open-wallet-standard/adapters": "1.4.5",
+    "@open-wallet-standard/core": "1.4.5",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "viem": "2.57.19"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3"
+  }
+}

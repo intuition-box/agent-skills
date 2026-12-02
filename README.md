@@ -6,7 +6,7 @@ Agent skills for [Claude Code](https://docs.anthropic.com/en/docs/claude-code), 
 
 | Skill | Description | Install |
 |-------|-------------|---------|
-| [intuition](skills/intuition/) | Canonical reference for producing correct Intuition Protocol transactions -- ABIs, encoding, addresses, value calculations | `npx skills add 0xintuition/agent-skills --skill intuition` |
+| [intuition](skills/intuition/) | Canonical reference for producing correct Intuition Protocol transactions -- ABIs, encoding, addresses, value calculations -- plus opt-in delegated writes so an agent can act for the user within on-chain limits | `npx skills add 0xintuition/agent-skills --skill intuition` |
 | [erc8004-agent-layer](skills/erc8004-agent-layer/) | Canonical ERC-8004 identity, classification, trust-provider, and mutable-assessment planning with deterministic registry guardrails | `npx skills add 0xintuition/agent-skills --skill erc8004-agent-layer` |
 
 ## Quick Start
@@ -32,7 +32,10 @@ Intuition runs on an L3 chain that isn't indexed by Etherscan. LLMs can't discov
 The core `intuition` skill can produce unsigned transaction parameters after
 the relevant preparation gates. The `erc8004-agent-layer` skill produces only
 a semantic plan and stops before transaction preparation. Wallet
-infrastructure and signing remain the builder's responsibility.
+infrastructure and signing remain the builder's responsibility, except in the
+core skill's opt-in delegated paths (B2/B3), where bundled scripts sign with the
+agent's own wallet under scoped, capped, revocable ERC-7710 delegations the user
+grants. The user's key is never handled by the agent.
 
 ## Structure
 

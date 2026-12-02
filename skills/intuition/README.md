@@ -141,10 +141,35 @@ jq -n --arg to "$MULTIVAULT" --arg data "$CALLDATA" --arg value "$ATOM_COST" --a
 - `operations/`: write-specific encoding flows for create, deposit, redeem, batch, and approvals.
 - `reference/`: read queries, network config, GraphQL, pinning, config semantics, verification, and nested-triple composition guidance.
 - `README.md`: operator-facing onboarding and first-success flows.
+- `delegation/`: optional scripts that let the agent act for you. Nothing runs unless you opt in; on first
+  use they install their pinned dependencies into `~/.intuition/runtime/`.
 
 The skill also supports creating nested triples: triples whose subject,
 predicate, or object reuses another triple's `term_id`. See
 `reference/nested-triples.md`.
+
+## Let the Agent Act for You (optional)
+
+By default the skill prepares transactions and **you** sign each one. If you want your agent to
+deposit, withdraw and create atoms/triples on your behalf, within limits you set, the skill offers two
+setups. The agent recommends one based on where it runs, and always shows both:
+
+| | Smart account, set up in your browser (no terminal) | Your own wallet, set up with OWS (terminal) |
+|---|---|---|
+| Setup | a local web page with MetaMask: create a smart account you own, approve it, sign permissions, fund it | answer the agent's questions in the chat, import your key into [OWS](https://openwallet.sh) in your own terminal, let the agent sign, then delete the key |
+| Who pays | the smart account | your wallet |
+| Where positions go | your wallet | your wallet |
+| Funding the agent's fees | recommended: a recurring MetaMask budget (ERC-7715), or one-time transfers | recommended: a small recurring gas refill, or one-time transfers |
+| Stop it | the same page: revoke, remove approval, withdraw | `revoke` command from your terminal |
+
+Every permission is limited on-chain: deposits and withdrawals can only credit your wallet, spending can
+be capped, permissions expire (30 days by default) and you can revoke them at any time. Your private key is
+never typed into the chat.
+
+Requirements: Node ≥ 20.6 on the machine the agent runs on; MetaMask in a browser on that machine (smart account), or
+a terminal on it (your own wallet). Details: [reference/delegation.md](./reference/delegation.md),
+[operations/delegation-setup-b2.md](./operations/delegation-setup-b2.md),
+[operations/delegation-setup-b3.md](./operations/delegation-setup-b3.md).
 
 ## Autonomous Mode
 
@@ -155,6 +180,7 @@ For unattended execution, policy guardrails and runtime validation live in [refe
 - Canonical correctness over convenience shortcuts.
 - On-chain reads and previews for safety-critical decisions; GraphQL for discovery.
 - Wallet-agnostic output so the same skill works with local, hosted, and agentic signers.
+- Acting on the user's behalf is opt-in, scoped on-chain, and revocable only by the user.
 
 ## References
 
