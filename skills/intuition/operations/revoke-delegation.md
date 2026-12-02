@@ -9,7 +9,7 @@ Same key handling as the setup (`operations/delegation-setup-b3.md`, steps 3 and
 
 1. The user imports their key in their own terminal:
    ```bash
-   printf "Private key (hidden): "; read -rs OWS_PRIVATE_KEY; echo; OWS_PRIVATE_KEY="$OWS_PRIVATE_KEY" ows wallet import --name intuition-signing --private-key; unset OWS_PRIVATE_KEY
+   ows wallet import --name intuition-signing --private-key && clear
    ```
    You check it with `wallet-check --wallet intuition-signing` and confirm the `address` with the user.
 2. You run:

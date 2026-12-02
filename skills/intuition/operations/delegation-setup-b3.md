@@ -66,16 +66,17 @@ final "yes" before step 3.
 
 ## Step 3: the user imports their key (their terminal)
 
-Give them this command — one line, to paste in a terminal on this computer. It reads the key without
-showing it and without saving it in the shell history, and hands it to OWS:
+Give them the plain OWS command, to run in a terminal on this computer:
 
 ```bash
-printf "Private key (hidden): "; read -rs OWS_PRIVATE_KEY; echo; OWS_PRIVATE_KEY="$OWS_PRIVATE_KEY" ows wallet import --name intuition-signing --private-key; unset OWS_PRIVATE_KEY
+ows wallet import --name intuition-signing --private-key && clear
 ```
 
-Say: paste your key at the prompt, never in this chat; it stays encrypted in your OWS vault on this
-computer until you delete it in step 5. (Don't give the bare `ows wallet import --private-key`: OWS 1.4.x
-echoes the key on screen at its own prompt.) Wait until they say it's done, then read the address from OWS:
+Say: paste your key at OWS's prompt — never in this chat. OWS shows the key while you paste it; `clear`
+wipes the screen once the import is done. It stays encrypted in your OWS vault on this computer until you
+delete it in step 5.
+
+Wait until they say it's done, then read the address from OWS:
 
 ```bash
 node <skill>/delegation/run.mjs wallet-check --wallet intuition-signing
