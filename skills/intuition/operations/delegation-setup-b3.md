@@ -41,10 +41,12 @@ session chain is 0, ask the user to send it a little TRUST (≈ 0.1).
 First explain, in a few plain sentences, what the agent will be able to do and what stays at risk
 (`reference/delegation.md` → "What the limits guarantee — and what they don't").
 
-Then guide the user through the settings **one question per message**: ask, wait for the answer,
-acknowledge it in a few words, then ask the next. Never send the list at once. Use your multiple-choice
-question tool when you have one (recommended option first, "Other" for a custom value); otherwise ask in
-plain text. Ask in this order:
+Then guide the user through the settings **one interactive question at a time**: each question is its own
+`AskUserQuestion` call (the same picker used for the network choice) with the options below — recommended
+option first, labelled "(Recommended)"; the picker adds "Other" for a custom amount. Wait for the answer,
+acknowledge it in a few words, then ask the next. **Never ask these as plain text, and never as a list in
+one message.** Only if your host has no interactive question tool, ask one plain-text question per
+message. Ask in this order:
 
 | # | Question | Suggested options | Flag |
 |---|---|---|---|

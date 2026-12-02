@@ -33,8 +33,9 @@ each with `worksHere`, `requirement` and `howToMeet`.
 
 - Present every option. For an option with `worksHere: false`, explain its requirement and how to meet
   it (e.g. "run the agent on your own computer"), and offer B1 for the current task meanwhile.
-- Setup questions (permissions, caps, expiry, gas refill, …) are asked **one per message**, waiting for each
-  answer — never as a list (`operations/delegation-setup-b3.md` step 2).
+- Setup questions (permissions, caps, expiry, gas refill, …) are asked with the interactive question tool
+  (`AskUserQuestion`), one question per call, waiting for each answer — never as plain text or a list
+  (`operations/delegation-setup-b3.md` step 2).
 - The host only pre-selects the recommendation. A desktop-app user may be an engineer; a terminal user may
   not want to handle a private key. The user decides.
 - Never start a key import on a remote host (cloud agent, SSH, CI). Never ask for, accept, or print a

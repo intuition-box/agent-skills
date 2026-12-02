@@ -6,7 +6,7 @@ metadata:
   author: jonathanprozzi
   version: "0.5.0"
 argument-hint: "[--read|--write] [--chain mainnet|testnet] [operation] [args...]"
-allowed-tools: "Bash, Read"
+allowed-tools: "Bash, Read, AskUserQuestion"
 ---
 
 # Intuition Protocol Skill
@@ -16,6 +16,9 @@ This skill teaches you to produce correct Intuition Protocol transactions. Follo
 ## How to Use This Skill
 
 When asked to interact with Intuition, first select the network (see Network Selection below), then follow the path that matches your task.
+
+**Every choice you put to the user — network, who signs, setup settings, confirmations — goes through the
+interactive question tool (`AskUserQuestion`), one decision per question, never as a plain-text list.**
 
 **If the request will lead to a write** (making a claim, creating atoms or triples, staking, depositing,
 withdrawing) — **settle who signs right after the network, before anything else**: before searching the
