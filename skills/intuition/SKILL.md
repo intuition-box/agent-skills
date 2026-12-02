@@ -1,6 +1,6 @@
 ---
 name: intuition
-description: Use this skill when interacting with the Intuition Protocol on-chain. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, and reading protocol state, and — when the user opts in — to let the agent act on the user's behalf through scoped ERC-7710 delegations. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, the $TRUST token, or letting an agent stake/create on Intuition for the user.
+description: Use this skill when interacting with the Intuition Protocol on-chain. Follow these instructions to produce correct transactions for creating atoms, triples, depositing into vaults, and reading protocol state, and — when the user opts in — to let the agent act on the user's behalf through scoped ERC-7710 delegations. Triggers on tasks involving Intuition, atoms, triples, vaults, attestations, the $TRUST token, delegation or delegated authority (ERC-7710, the MetaMask Delegation Framework, EIP-7702, ERC-7715), or letting an agent stake/create on Intuition for the user.
 license: MIT
 metadata:
   author: jonathanprozzi
