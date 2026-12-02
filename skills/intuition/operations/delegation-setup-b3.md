@@ -36,23 +36,30 @@ Creates (or reuses) the agent's OWS wallet (`intuition-agent`; another name with
 delegate of every delegation and pays gas, including the one-time 7702 upgrade. If its balance on the
 session chain is 0, ask the user to send it a little TRUST (≈ 0.1).
 
-## Step 2: settings, in the conversation
+## Step 2: settings, in the conversation — one question at a time
 
-Explain in plain words what the agent will be able to do and what stays at risk (`reference/delegation.md`
-→ "What the limits guarantee — and what they don't"). Then ask, one question each:
+First explain, in a few plain sentences, what the agent will be able to do and what stays at risk
+(`reference/delegation.md` → "What the limits guarantee — and what they don't").
 
-| Setting | Default | Flag |
-|---|---|---|
-| Max total TRUST the agent may deposit | **none — the user must answer** (an amount, or "unlimited" confirmed explicitly) | `--cap-positions` |
-| Max total TRUST it may spend creating atoms/triples | **none — the user must answer** | `--cap-create` |
-| Expiry | 30 days (or "never") — applies to every scope, gas included | `--expiry-days` |
-| Recurring gas refill for the agent | propose 1 TRUST / 7 days, paid only to the agent; or none | `--gas-amount --gas-days`, or `--no-gas` |
-| Which permissions | deposit/withdraw and create | `--scopes` |
+Then guide the user through the settings **one question per message**: ask, wait for the answer,
+acknowledge it in a few words, then ask the next. Never send the list at once. Use your multiple-choice
+question tool when you have one (recommended option first, "Other" for a custom value); otherwise ask in
+plain text. Ask in this order:
 
-Also ask for their **public** address (never the key). Suggest caps equal to what they're willing to let
-the agent manage. If `status --account <address>` shows existing delegations for this account, tell the
-user that re-signing doesn't cancel them and ask whether to revoke them in the same run
-(`--revoke-previous`, recommended).
+| # | Question | Suggested options | Flag |
+|---|---|---|---|
+| 1 | Their **public** wallet address (never the key) | — (free text, check it's a 0x address) | (used for checks) |
+| 2 | Which permissions: deposit/withdraw, create, or both — say which ones the current request needs | both (if the request needs both) · deposit/withdraw only · create only | `--scopes` |
+| 3 | Max total TRUST the agent may deposit | a sensible amount for their request (e.g. 5) · a larger one · "unlimited" (then confirm explicitly) — **no default** | `--cap-positions` |
+| 4 | Max total TRUST it may spend creating atoms/claims (mention what the current request costs) | the request's cost with some room (e.g. 1) · larger · "unlimited" (confirm) — **no default** | `--cap-create` |
+| 5 | When the permissions expire | 30 days (Recommended) · 7 days · 90 days · never | `--expiry-days` |
+| 6 | Gas refill for the agent's fees, paid only to the agent | 1 TRUST every 7 days (Recommended) · none, I'll top it up myself | `--gas-amount --gas-days` / `--no-gas` |
+
+Skip questions 3 or 4 when the user didn't pick that permission. Then read back a one-line summary of
+all answers and ask for a final "yes" before step 3.
+
+If `status --account <address>` shows existing delegations for this account, add one more question:
+re-signing doesn't cancel them — revoke them in the same run (`--revoke-previous`, recommended)?
 
 ## Step 3: the user imports their key (their terminal)
 
